@@ -39,11 +39,15 @@
   }
 
   // ---------- prices ----------
+  function fjson(url, opts, ms) {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), ms || 12000);
+    return fetch(url, Object.assign({ signal: c.signal }, opts || {})).finally(() => clearTimeout(t));
+  }
   let snekP = null, adaP = null;
   function snekDaily() {
     return snekP || (snekP = (async () => {
-      const ix = await fetch("assets/history/1D/index.json", { cache: "no-cache" }).then((r) => r.json());
-      const bodies = await Promise.all(ix.chunks.map((c, i) => fetch("assets/history/1D/" + c.file + (i === ix.chunks.length - 1 ? "?v=" + encodeURIComponent(ix.updatedAt) : ""), { cache: "no-cache" }).then((r) => r.json())));
+      const ix = await fjson("assets/history/1D/index.json", { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); });
+      const bodies = await Promise.all(ix.chunks.map((c, i) => fjson("assets/history/1D/" + c.file + (i === ix.chunks.length - 1 ? "?v=" + encodeURIComponent(ix.updatedAt) : ""), { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })));
       const m = {};
       bodies.forEach((b) => { (b.usd || []).forEach((k) => { m[k[0]] = Object.assign(m[k[0]] || {}, { o: k[1], h: k[2], l: k[3], c: k[4], src: k[6] }); }); (b.ada || []).forEach((k) => { (m[k[0]] = m[k[0]] || {}).ac = k[4]; }); });
       return m;
@@ -51,7 +55,7 @@
   }
   function adaDaily() {
     return adaP || (adaP = cached("px:ADAUSD", 6 * 3600e3, async () => {
-      const r = await fetch("https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1440").then((x) => x.json());
+      const r = await fjson("https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1440").then((x) => x.json());
       const key = r && r.result && Object.keys(r.result).find((k) => k !== "last"); const m = {};
       (key ? r.result[key] : []).forEach((k) => { m[k[0]] = { o: +k[1], h: +k[2], l: +k[3], c: +k[4] }; });
       return Object.keys(m).length ? m : null;
@@ -65,7 +69,7 @@
       const b = a + 299 * DAY, key = "px:ADA-CB:" + a, past = b < today0() - 2 * DAY;
       try {
         const m = await cached(key, past ? 3650 * 86400e3 : 6 * 3600e3, async () => {
-          const r = await fetch("https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=86400&start=" + new Date(a * 1000).toISOString() + "&end=" + new Date(b * 1000).toISOString()).then((x) => (x.ok ? x.json() : null));
+          const r = await fjson("https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=86400&start=" + new Date(a * 1000).toISOString() + "&end=" + new Date(b * 1000).toISOString()).then((x) => (x.ok ? x.json() : null));
           if (!Array.isArray(r)) return null; const o = {}; r.forEach((k) => { o[k[0]] = { l: k[1], h: k[2], o: k[3], c: k[4] }; }); return o;
         });
         Object.assign(out, m || {});
@@ -73,13 +77,17 @@
     }
     return out;
   }
-  // GeckoTerminal: one request at a time, ~2.2 s apart (free tier: 30/min)
+  // GeckoTerminal: share app.js's unified <=7 req/min (>=4s spacing) scheduler so wallet token pricing never 429s main chart candles
   let gtChain = Promise.resolve(), gtLast = 0;
   function gt(path) {
+    if (window.SNEKGT && path.startsWith("/networks/cardano")) {
+      return window.SNEKGT(path.slice("/networks/cardano".length)).catch((e) => (/HTTP 404/.test(String(e && e.message)) ? null : Promise.reject(e)));
+    }
     const run = async () => {
+      if (document.visibilityState === "hidden") throw new Error("paused while hidden");
       for (let i = 0; i < 2; i++) {
-        const wait = Math.max(0, gtLast + 2200 - Date.now()); await new Promise((r) => setTimeout(r, wait)); gtLast = Date.now();
-        try { const r = await fetch("https://api.geckoterminal.com/api/v2" + path, { headers: { Accept: "application/json" } }); if (r.status === 404) return null; if (r.ok) return r.json(); if (r.status !== 429) throw new Error("HTTP " + r.status); } catch (e) { if (i) throw e; }
+        const wait = Math.max(0, gtLast + 4100 - Date.now()); await new Promise((r) => setTimeout(r, wait)); gtLast = Date.now();
+        try { const r = await fjson("https://api.geckoterminal.com/api/v2" + path, { headers: { Accept: "application/json" } }); if (r.status === 404) return null; if (r.ok) return r.json(); if (r.status !== 429) throw new Error("HTTP " + r.status); } catch (e) { if (i) throw e; }
         await new Promise((r) => setTimeout(r, 15000));
       }
       throw new Error("rate-limited");
@@ -91,7 +99,7 @@
   function dhTokens() { // tokens DexHunter lists; others almost never have a GeckoTerminal pool (avoids 404s)
     if (dhP) return dhP;
     try { const c = JSON.parse(sessionStorage.getItem("snek-dhtok") || "null"); if (c && Date.now() - c.t < 3600000) return (dhP = Promise.resolve(new Set(c.ids))); } catch (e) {}
-    return (dhP = fetch("https://api-us.dexhunterv3.app/swap/tokens").then((r) => (r.ok ? r.json() : [])).then((d) => { const ids = (d || []).map((t) => t.token_id); try { sessionStorage.setItem("snek-dhtok", JSON.stringify({ t: Date.now(), ids })); } catch (e) {} return new Set(ids); }).catch(() => null));
+    return (dhP = fjson("https://api-us.dexhunterv3.app/swap/tokens").then((r) => (r.ok ? r.json() : [])).then((d) => { const ids = (d || []).map((t) => t.token_id); try { sessionStorage.setItem("snek-dhtok", JSON.stringify({ t: Date.now(), ids })); } catch (e) {} return new Set(ids); }).catch(() => null));
   }
   // top pool per token in ONE request (missing tokens are simply absent, no 404s); cached a day
   async function gtPools(units) {
@@ -119,7 +127,7 @@
   function fxDaily(cur, from) {
     const y = iso(from).slice(0, 7);
     return cached("fx:" + cur + ":" + y, 12 * 3600e3, async () => {
-      const r = await fetch("https://api.frankfurter.dev/v1/" + iso(from - 7 * DAY) + "..?base=USD&symbols=" + cur).then((x) => (x.ok ? x.json() : null));
+      const r = await fjson("https://api.frankfurter.dev/v1/" + iso(from - 7 * DAY) + "..?base=USD&symbols=" + cur).then((x) => (x.ok ? x.json() : null));
       return r && r.rates ? Object.fromEntries(Object.entries(r.rates).map(([d, v]) => [Date.parse(d) / 1000, v[cur]])) : null;
     });
   }
@@ -129,7 +137,7 @@
     for (let i = 0; i < need.length; i += 50) {
       const part = need.slice(i, i + 50);
       try {
-        const r = await fetch("https://tokens.cardano.org/metadata/query", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subjects: part, properties: ["name", "ticker", "decimals"] }) }).then((x) => (x.ok ? x.json() : null));
+        const r = await fjson("https://tokens.cardano.org/metadata/query", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subjects: part, properties: ["name", "ticker", "decimals"] }) }).then((x) => (x.ok ? x.json() : null));
         part.forEach((u) => (reg[u] = null));
         ((r && r.subjects) || []).forEach((s) => { reg[s.subject] = { name: s.name && s.name.value, ticker: s.ticker && s.ticker.value, dec: s.decimals ? +s.decimals.value : 0 }; });
       } catch (e) {}
@@ -150,11 +158,11 @@
   const aid = (x) => { x = String(x || "").toLowerCase(); return x.includes(".") || x.length < 56 ? x : x.slice(0, 56) + "." + x.slice(56); };
   const stakeMemo = new Map();
   const stakeOf = (a) => { if (stakeMemo.has(a)) return stakeMemo.get(a); const i = W().addrInfo ? W().addrInfo(a) : null; const s = i && i.stake; stakeMemo.set(a, s || null); return s || null; };
-  function blank(spec) { return { v: 3, key: spec.key, mode: spec.mode, address: spec.address || null, stake: spec.stake || null, name: spec.name || "", addrs: [], streams: [], segs: segments(), txs: {}, best: null, balAt: 0, bal: null, full: false, from: null, level: 0, capped: false, at: 0 }; }
+  function blank(spec) { return { v: 4, key: spec.key, mode: spec.mode, address: spec.address || null, stake: spec.stake || null, name: spec.name || "", addrs: [], streams: [], segs: segments(), txs: {}, best: null, balAt: 0, bal: null, full: false, from: null, level: 0, capped: false, at: 0 }; }
   async function getState(spec) {
     if (mem[spec.key]) return mem[spec.key];
     const c = await idb.get("w:" + spec.key);
-    const st = c && c.v === 3 ? c : blank(spec);
+    const st = c && c.v === 4 ? c : blank(spec);
     st.name = spec.name || st.name; mem[spec.key] = st; return st;
   }
   const persist = (st) => { const o = Object.assign({}, st); delete o.loading; delete o.err; delete o.prog; idb.set("w:" + st.key, o); };
@@ -168,7 +176,7 @@
       const d = {}; let any = false;
       const add = (io, s) => io.forEach((x) => { if (!ours(st, x.address)) return; any = true; d.ADA = (d.ADA || 0) + (s * +x.amount) / 1e6; (x.assets || []).forEach((a) => { const k = aid(a.assetId); d[k] = (d[k] || 0) + s * +a.amount; }); });
       add(t.outputs || [], 1); add(t.inputs || [], -1);
-      if (any) st.txs[t.hash] = { t: Date.parse(t.time) / 1000, ok: t.tx_state === "Successful", d };
+      if (any) st.txs[t.hash] = { t: Date.parse(t.time) / 1000, ok: t.tx_state === "Successful" && t.valid_contract !== false, d };
     });
     return fresh;
   }
@@ -221,10 +229,12 @@
   function anchorBefore(t) { const A = ((window.SNEK_SNAPSHOT && window.SNEK_SNAPSHOT.anchors) || []).slice().sort((a, b) => b.time - a.time); return A.find((a) => a.time <= t - 600) || null; }
   // one loader per wallet state at a time: overlapping runs (switching wallets/modes mid-load) would race on the page cursors
   const locks = new WeakMap();
+  let activeLoads = 0;
   async function load(st, prog, budget) {
     while (locks.get(st)) { try { await locks.get(st); } catch (e) {} }
+    activeLoads++; window.SNEKPHIST_BUSY = activeLoads > 0;
     const p = load0(st, prog, budget); locks.set(st, p);
-    try { return await p; } finally { if (locks.get(st) === p) locks.delete(st); }
+    try { return await p; } finally { activeLoads = Math.max(0, activeLoads - 1); window.SNEKPHIST_BUSY = activeLoads > 0; if (locks.get(st) === p) locks.delete(st); }
   }
   async function load0(st, prog, budget) {
     let pages = 0;

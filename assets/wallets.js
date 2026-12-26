@@ -30,14 +30,14 @@
     const run = () => {
       const wait = Math.max(0, pauseUntil - Date.now());
       return new Promise((r) => setTimeout(r, wait + 200)).then(() => {
-        const c = new AbortController(), t = setTimeout(() => c.abort(), ms || 20000);
+        const c = new AbortController(), t = setTimeout(() => c.abort(), ms || 18000);
         const o = body ? { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body), signal: c.signal } : { headers: { Accept: "application/json" }, signal: c.signal };
-        return fetch(url, o).then((r) => { clearTimeout(t); if (r.status === 404) return null; if (!r.ok) { if (r.status === 429 || r.status >= 500) pauseUntil = Date.now() + 15000; throw new Error("HTTP " + r.status); } return r.json(); });
+        return fetch(url, o).then((r) => { if (r.status === 404) return null; if (!r.ok) { if (r.status === 429 || r.status >= 500) pauseUntil = Date.now() + 15000; throw new Error("HTTP " + r.status); } return r.json(); }).finally(() => clearTimeout(t));
       });
     };
     const p = chain.then(run, run); chain = p.catch(() => {}); return p;
   }
-  const yoroi = (path, body) => req(YOROI + path, body);
+  const yoroi = (path, body, ms) => req(YOROI + path, body, ms);
 
   // ---------- bech32 (addresses) ----------
   const CH = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
@@ -109,16 +109,28 @@
     return { stake: p.stake };
   }
   const SNEK_ID = POLICY + "." + SNEK_HEX;
-  async function balanceOf(address) {
-    const r = await yoroi("/txs/utxoSumForAddresses", { addresses: [address] });
+  async function balanceOf(address, ms) {
+    const r = await yoroi("/txs/utxoSumForAddresses", { addresses: [address] }, ms);
     if (!r) return { ada: 0, snek: 0 };
     const t = (r.tokensBalance || []).find((x) => x.assetId === SNEK_ID);
     return { ada: +(r.sum || 0) / 1e6, snek: t ? +t.quantity : 0, tokens: r.tokensBalance || [] };
   }
   async function load(p, onStep) {
-    const w = await resolve(p); onStep && onStep(w);
-    const tm = topMatch(w); if (tm) ["tx24", "tx24Capped", "rank", "pct"].forEach((k) => { if (tm[k] != null) w[k] = tm[k]; });
-    if (w.address) { const b = await balanceOf(w.address); w.snek = b.snek; w.ada = b.ada; w.tokens = b.tokens; w.scope = "address"; onStep && onStep(w); }
+    const w = await resolve(p);
+    const tm = topMatch(w);
+    if (tm) {
+      ["tx24", "tx24Capped", "rank", "pct"].forEach((k) => { if (tm[k] != null) w[k] = tm[k]; });
+      if (ok(tm.snek)) { w.snek = tm.snek; if (ok(tm.ada)) w.ada = tm.ada; w.scope = "snapshot"; }
+    }
+    onStep && onStep(w);
+    if (w.address) {
+      try {
+        const b = await balanceOf(w.address, w.byron ? 7000 : 18000);
+        w.snek = b.snek; w.ada = b.ada; w.tokens = b.tokens; w.scope = "address"; onStep && onStep(w);
+      } catch (e) {
+        if (!ok(w.snek)) throw e;
+      }
+    }
     if (w.stake) {
       try {
         const h = stakeHex(w.stake), st = h && await yoroi("/account/state", { addresses: [h] });
@@ -128,11 +140,14 @@
       onStep && onStep(w);
       try { const any = await req(HANDLE + "/handles?holder_address=" + w.stake + "&records_per_page=1"); const hd = Array.isArray(any) && !any.length ? { total_handles: 0, handles: [] } : await req(HANDLE + "/holders/" + w.stake); w.handles = hd ? +hd.total_handles || (hd.handles || []).length : 0; w.handleSample = hd ? (hd.handles || []).slice(0, 12) : []; if (hd && hd.manually_set) w.defaultHandle = hd.default_handle; } catch (e) { w.handles = null; }
     }
-    if (!w.address && tm) { w.snek = tm.snek; w.ada = tm.ada; w.scope = "snapshot"; }
     w.t = Date.now(); onStep && onStep(w);
     return w;
   }
-  async function snekOf(x) { if (!x.address) throw new Error("no address"); return (await balanceOf(x.address)).snek; }
+  async function snekOf(x) {
+    if (x.address) return (await balanceOf(x.address, /^(Ae2|Ddz)/.test(x.address) ? 7000 : 18000)).snek;
+    const tm = topMatch(x); if (tm && ok(tm.snek)) return tm.snek;
+    throw new Error("no address");
+  }
 
   // ---------- notes, nicknames, tags (this browser only) ----------
   const NOTES_KEY = "snek-wnotes";
@@ -143,18 +158,26 @@
   const initials = (t) => { const s = String(t).replace(/^\$/, "").replace(/[^A-Za-z0-9 ]/g, " ").trim(); const p = s.split(/\s+/); return ((p[0] || "?")[0] + (p[1] ? p[1][0] : (p[0] || "").slice(1, 2))).toUpperCase(); };
   function avatarHTML(id, name, img, size) {
     const h = hue(id), st = 'style="--ah:' + h + ";--ah2:" + ((h + 70) % 360) + ";width:" + size + "px;height:" + size + 'px"';
-    return '<span class="wav" ' + st + '><span class="wav-i">' + esc(initials(name)) + "</span>" + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : "") + "</span>";
+    return '<span class="wav" ' + st + '><span class="wav-i">' + esc(initials(name)) + "</span>" + (img ? '<img src="' + esc(img) + '" alt="" width="' + size + '" height="' + size + '" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : "") + "</span>";
   }
   const avatarCache = {};
+  function normAvatarUrl(raw) {
+    if (!raw) return null;
+    const s = String(raw).trim();
+    if (/^https?:\/\//i.test(s) || /^data:image\//i.test(s)) return s;
+    const cid = s.replace(/^ipfs:\/\/(?:ipfs\/)?/i, "").replace(/^\/?ipfs\//i, "");
+    return cid ? "https://ipfs.blockfrost.dev/ipfs/" + cid : null;
+  }
   async function avatarFor(w) {
     const h = w.searchedHandle || w.defaultHandle || (w.handles === 1 && w.handleSample && w.handleSample[0]); if (!h) return null;
     if (h in avatarCache) return avatarCache[h];
-    try { const d = await fetch(HANDLE + "/handles/" + encodeURIComponent(h)).then((r) => (r.ok ? r.json() : null)); const cid = d && d.image && String(d.image).replace(/^ipfs:\/\//, ""); avatarCache[h] = cid ? "https://ipfs.blockfrost.dev/ipfs/" + cid : null; } catch (e) { avatarCache[h] = null; }
+    const c = new AbortController(), t = setTimeout(() => c.abort(), 8000);
+    try { const d = await fetch(HANDLE + "/handles/" + encodeURIComponent(h), { signal: c.signal }).then((r) => (r.ok ? r.json() : null)); avatarCache[h] = normAvatarUrl(d && d.image); } catch (e) { avatarCache[h] = null; } finally { clearTimeout(t); }
     return avatarCache[h];
   }
 
   // ---------- profile card ----------
-  let current = null;
+  let current = null, lookupSeq = 0;
   const idOf = (w) => w.address || w.stake;
   const displayName = (w) => { const n = noteOf(idOf(w)); return n && n.nick ? n.nick : nameOf(w).text; };
   function profileHTML(w, loading) {
@@ -165,18 +188,18 @@
       '<div class="wcard-top">' + avatarHTML(id, dn, w.avatar, 56) +
       '<div class="grow wcard-id"><div class="wname">' + esc(dn) + (nt.nick && nm.kind !== "addr" ? ' <span class="muted small">' + esc(nm.text) + "</span>" : "") + "</div>" +
       '<div class="wbadges">' + (nm.kind === "label" ? '<span class="vtag dex">label</span>' : "") + (exLike(w) ? '<span class="vtag ex">exchange-like</span>' : "") + (w.rank ? '<span class="vtag">Top #' + w.rank + "</span>" : "") + (nt.tags || []).map((t) => '<span class="wtag">#' + esc(t) + "</span>").join("") + "</div>" +
-      '<div class="mono small muted">' + esc(short(w.address || id)) + ' <button class="linkbtn" data-copy="' + esc(w.address || id) + '">copy</button></div></div>' +
-      '<button class="btn wtrack ' + (watched ? "" : "primary") + '" id="wTrackBtn"' + (loading ? " disabled" : "") + ">" + (watched ? "✓ Tracking" : "★ Track") + "</button></div>" +
+      '<div class="mono small muted">' + esc(short(w.address || id)) + ' <button type="button" class="linkbtn" data-copy="' + esc(w.address || id) + '">copy</button></div></div>' +
+      '<button type="button" class="btn wtrack ' + (watched ? "" : "primary") + '" id="wTrackBtn"' + (loading ? " disabled" : "") + ">" + (watched ? "✓ Tracking" : "★ Track") + "</button></div>" +
       '<div class="wcard-bal"><div class="wbig" data-count="' + (usdV || "") + '">' + (ok(w.snek) ? usdc(usdV) : noBal ? "–" : pend) + '</div><div class="wsub">' + (ok(w.snek) ? n0(w.snek) + " SNEK · " + (w.snek / circ() * 100).toFixed(3) + "% of supply" : noBal ? "Balance needs an address" : "") + (ok(w.ada) ? " · " + cmp(w.ada) + " ADA" : "") + "</div></div>" +
       (nt.note ? '<p class="wnote">📝 ' + esc(nt.note) + "</p>" : "") +
-      (loading ? "" : '<div class="wcard-acts"><button class="chipbtn" data-act="notes">✎ Nickname &amp; notes</button><button class="chipbtn" data-act="cmpopen">⇆ Compare</button><button class="chipbtn" data-act="share">↗ Share</button></div>') +
+      (loading ? "" : '<div class="wcard-acts"><button type="button" class="chipbtn" data-act="notes">✎ Nickname &amp; notes</button><button type="button" class="chipbtn" data-act="cmpopen">⇆ Compare</button><button type="button" class="chipbtn" data-act="share">↗ Share</button></div>') +
       "</div>" +
-      (loading ? '<p class="muted small mt">Loading on-chain data…</p>' :
+      (loading ? '<p class="muted small mt">Loading live on-chain data…</p>' :
         '<form id="wNoteForm" class="wnoteform" hidden><label>Nickname<input id="wNick" maxlength="40" value="' + esc(nt.nick || "") + '" placeholder="e.g. Exchange hot wallet"></label><label>Tags (comma separated)<input id="wTags" maxlength="80" value="' + esc((nt.tags || []).join(", ")) + '" placeholder="whale, exchange, friend"></label><label>Note<textarea id="wNote" maxlength="280" rows="2" placeholder="Anything you want to remember">' + esc(nt.note || "") + '</textarea></label><div class="row gap"><button class="btn primary">Save</button><button class="btn" type="button" data-act="notesclose">Cancel</button></div><p class="muted small">Saved only in this browser.</p></form>' +
         '<div id="wCmpBox" hidden><form class="wsearch mt" id="wCmpForm"><input id="wCmpIn" class="grow" placeholder="Compare with addr1…, stake1… or $handle" autocomplete="off" spellcheck="false" autocapitalize="off"><button class="btn primary">Compare</button></form>' +
         (watch().filter((x) => x.id !== id).length ? '<div class="chips wchips">' + watch().filter((x) => x.id !== id).slice(0, 6).map((x) => '<button type="button" data-cmp="' + esc(x.id) + '">' + esc((noteOf(x.id) || {}).nick || x.name) + "</button>").join("") + "</div>" : "") + '<div id="wCmp"></div></div>' +
         '<div class="seg wtabs" role="tablist" aria-label="Wallet sections">' + [["overview", "Overview"], ["holdings", "Holdings"], ["activity", "Activity"], ["staking", "Staking"]].map((t) => '<button type="button" role="tab" data-wt="' + t[0] + '" class="' + ((w.tab || "overview") === t[0] ? "on" : "") + '" aria-selected="' + ((w.tab || "overview") === t[0]) + '">' + t[1] + "</button>").join("") + "</div>" +
-        '<div id="wPane" class="wpane"></div>');
+        '<div id="wPane" class="wpane" role="tabpanel"></div>');
   }
   function overviewHTML(w) {
     const s = signals(w), id = idOf(w);
@@ -184,7 +207,7 @@
     const staking = w.script && !w.stake ? "Contract" : !w.stake ? "No stake key" : w.stakeStatus === "registered" ? (w.pool ? "Delegated" : "Registered, not delegated") : w.stakeStatus ? "Not staking" : "–";
     return '<div class="kpis wk">' + stat("Staking", staking, w.stakeStatus === "not registered" ? "stake key unregistered" : "") + stat("ADA Handles", w.stake ? (ok(w.handles) ? n0(w.handles) : "–") : "0") +
       (ok(w.tx24) ? stat("Txs, last 24 h", n0(w.tx24) + (w.tx24Capped ? "+" : ""), "30-min snapshot") : "") + stat("Signals", s.contract ? "Contract" : s.count + " of 4", exLike(w) ? "exchange-like" : "") + "</div>" +
-      (w.scope === "address" ? '<p class="muted small">Balances are for this address. Staking and handles cover the whole stake key.</p>' : !w.address ? '<p class="small warn">Balances need an address: paste an <span class="mono">addr1…</span> or a $handle (a stake key alone can’t be summed with the free APIs).</p>' : "") +
+      (w.scope === "address" ? '<p class="muted small">Balances are for this address. Staking and handles cover the whole stake key.</p>' : w.scope === "snapshot" ? '<p class="muted small">Balance from the latest 30-min on-chain snapshot (live UTxO sum skipped or timed out on large wallet).</p>' : !w.address ? '<p class="small warn">Balances need an address: paste an <span class="mono">addr1…</span> or a $handle (a stake key alone can’t be summed with the free APIs).</p>' : "") +
       (w.handleSample && w.handleSample.length ? '<div class="hchips">' + w.handleSample.map((h) => '<span class="hchip">$' + esc(h) + "</span>").join("") + (w.handles > w.handleSample.length ? '<span class="muted small">+' + n0(w.handles - w.handleSample.length) + " more</span>" : "") + "</div>" : "") +
       '<ul class="signals">' + s.list.map((x) => '<li class="' + (x[1] ? "on" : "") + '">' + (x[1] ? "●" : "○") + " " + esc(x[0]) + "</li>").join("") + "</ul>" +
       '<p class="small"><a href="https://cardanoscan.io/' + (w.stake ? "stakekey/" : "address/") + encodeURIComponent(id) + '" target="_blank" rel="noopener">Open on Cardanoscan</a> · <a href="https://pool.pm/' + encodeURIComponent(id) + '" target="_blank" rel="noopener">pool.pm</a>' + (w.t ? ' · <span class="muted">checked ' + tz(w.t) + "</span>" : "") + "</p>";
@@ -194,7 +217,7 @@
     const t = w.tab || "overview";
     document.querySelectorAll(".wtabs [data-wt]").forEach((b) => { const on = b.dataset.wt === t; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
     if (t === "overview") el.innerHTML = overviewHTML(w);
-    else if (t === "holdings") { el.innerHTML = '<div id="wHold"></div>'; if (!w.address) { $("wHold").innerHTML = '<p class="muted small">Holdings need an address (addr1… or $handle).</p>'; } else renderHoldings(w); }
+    else if (t === "holdings") { el.innerHTML = '<div id="wHold"></div>'; if (!w.address || !w.tokens) { $("wHold").innerHTML = '<p class="muted small">' + (w.byron ? "Detailed token UTxO breakdown unavailable for large legacy Byron wallet; SNEK balance above comes from the on-chain snapshot." : "Holdings need an address (addr1… or $handle).") + "</p>"; } else renderHoldings(w); }
     else if (t === "activity") { el.innerHTML = '<div id="wAct"></div>'; if (!w.address) $("wAct").innerHTML = '<p class="muted small">Activity needs an address (addr1… or $handle).</p>'; else if (w.act && w.act.rows) renderActivity(w); else loadActivity(w); }
     else if (t === "staking") { el.innerHTML = '<div id="wStake"></div>'; loadStaking(w); }
     el.classList.remove("in"); void el.offsetWidth; el.classList.add("in");
@@ -204,7 +227,7 @@
     if (!loading) {
       if (w.__phSent !== w.t) { w.__phSent = w.t; window.dispatchEvent(new CustomEvent("snek:wallet", { detail: w })); }
       renderPane(w);
-      if (w.avatar === undefined) avatarFor(w).then((u) => { w.avatar = u; if (u && current === w) { const a = document.querySelector("#wProfile .wcard .wav"); if (a && !a.querySelector("img")) a.insertAdjacentHTML("beforeend", '<img src="' + esc(u) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">'); } });
+      if (w.avatar === undefined) avatarFor(w).then((u) => { w.avatar = u; if (u && current === w) { const a = document.querySelector("#wProfile .wcard .wav"); if (a && !a.querySelector("img")) a.insertAdjacentHTML("beforeend", '<img src="' + esc(u) + '" alt="" width="56" height="56" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">'); } });
       const big = document.querySelector("#wProfile .wbig"); if (big && window.SNEKFX && SNEKFX.countUp && ok(+big.dataset.count) && +big.dataset.count > 0) SNEKFX.countUp(big, +big.dataset.count, (v) => usdc(v));
     }
   }
@@ -228,7 +251,7 @@
       if (current !== w) return;
       const { a, hist, pool } = c, delegated = a.stakeRegistered && a.delegation, tot = hist.reduce((s, r) => s + r.ada, 0), last = hist.slice(-12), mx = Math.max(1e-9, ...last.map((r) => r.ada));
       const pb = pool ? poolBech(pool.hex) : null, ticker = w.poolTicker && delegated ? w.poolTicker : null;
-      const bars = last.length ? '<div class="rbars" role="img" aria-label="Rewards per epoch">' + last.map((r) => '<div class="rbar" title="Epoch ' + r.epoch + ": " + r.ada.toFixed(2) + ' ADA"><i style="height:' + Math.max(3, (r.ada / mx) * 100) + '%"></i><span>' + r.epoch + "</span></div>").join("") + "</div>" : "";
+      const bars = last.length ? '<div class="rbars" role="img" aria-label="Rewards per epoch">' + last.map((r, idx) => '<div class="rbar" title="Epoch ' + r.epoch + ": " + r.ada.toFixed(2) + ' ADA"><i style="height:' + Math.max(3, (r.ada / mx) * 100) + "%;--i:" + idx + '"></i><span>' + r.epoch + "</span></div>").join("") + "</div>" : "";
       el.innerHTML = '<div class="stake-head"><span class="spill ' + (delegated ? "on" : "off") + '">' + (delegated ? "● Delegating" : a.stakeRegistered ? "○ Registered, not delegated" : "○ Not staking") + "</span>" +
         (pb ? '<a class="mono small" href="https://cardanoscan.io/pool/' + encodeURIComponent(pb) + '" target="_blank" rel="noopener">' + (ticker ? "[" + esc(ticker) + "] " : "") + esc(short(pb)) + "</a>" : "") + "</div>" +
         (pool && ok(pool.margin) ? '<div class="kpis wk">' + '<div class="kpi"><div class="l">Pool margin</div><div class="v">' + (pool.margin * 100).toFixed(2) + '%</div></div><div class="kpi"><div class="l">Fixed cost</div><div class="v">' + n0(pool.cost) + ' ₳</div></div><div class="kpi"><div class="l">Pledge</div><div class="v">' + cmp(pool.pledge) + ' ₳</div></div><div class="kpi"><div class="l">Lifetime rewards</div><div class="v up">' + cmp(tot) + " ₳</div></div></div>" : "") +
@@ -240,9 +263,10 @@
   async function lookup(q) {
     const p = parse(q); const el = $("wProfile");
     if (!p) { el.innerHTML = '<p class="small warn">That doesn’t look like an addr1…, stake1… or $handle.</p>'; return; }
+    const seq = ++lookupSeq;
     el.innerHTML = '<div class="skel h120"></div>';
-    try { const w = await load(p, (x) => renderProfile(x, true)); w.query = q.trim(); renderProfile(w, false); }
-    catch (e) { el.innerHTML = '<p class="small warn">' + esc(e.message || "Lookup failed") + ". The free APIs can be busy, so try again in a moment.</p>"; }
+    try { const w = await load(p, (x) => { if (seq === lookupSeq) renderProfile(x, true); }); if (seq !== lookupSeq) return; w.query = q.trim(); renderProfile(w, false); }
+    catch (e) { if (seq === lookupSeq) el.innerHTML = '<p class="small warn">' + esc(e.message || "Lookup failed") + ". The free APIs can be busy, so try again in a moment.</p>"; }
   }
 
   // ---------- holdings (all native tokens) ----------
@@ -353,12 +377,13 @@
   }
   async function pnl(st) {
     const H = window.SNEKHIST; if (!H) return;
-    for (const r of st.rows) { if (r.snek && r.px === undefined) { const q = await H.priceAt(Math.floor(r.time / 1000), "usd"); r.px = q ? q.price : null; r.pxSrc = q ? q.src : null; } }
-    const ins = st.rows.filter((r) => r.snek > 0 && ok(r.px)), outs = st.rows.filter((r) => r.snek < 0 && ok(r.px));
+    const okRows = st.rows.filter((r) => r.ok !== false);
+    for (const r of okRows) { if (r.snek && r.px === undefined) { const q = await H.priceAt(Math.floor(r.time / 1000), "usd"); r.px = q ? q.price : null; r.pxSrc = q ? q.src : null; } }
+    const ins = okRows.filter((r) => r.snek > 0 && ok(r.px)), outs = okRows.filter((r) => r.snek < 0 && ok(r.px));
     const qIn = ins.reduce((s, r) => s + r.snek, 0), cIn = ins.reduce((s, r) => s + r.snek * r.px, 0);
     const qOut = outs.reduce((s, r) => s - r.snek, 0), vOut = outs.reduce((s, r) => s - r.snek * r.px, 0);
     const avgIn = qIn ? cIn / qIn : null, p = price();
-    st.pnl = { qIn, cIn, qOut, vOut, avgIn, avgOut: qOut ? vOut / qOut : null, realized: avgIn && qOut ? (vOut / qOut - avgIn) * Math.min(qOut, qIn) : null, unreal: avgIn && p ? (qIn - Math.min(qOut, qIn)) * (p - avgIn) : null, missing: st.rows.filter((r) => r.snek && !ok(r.px)).length };
+    st.pnl = { qIn, cIn, qOut, vOut, avgIn, avgOut: qOut ? vOut / qOut : null, realized: avgIn && qOut ? (vOut / qOut - avgIn) * Math.min(qOut, qIn) : null, unreal: avgIn && p ? (qIn - Math.min(qOut, qIn)) * (p - avgIn) : null, missing: okRows.filter((r) => r.snek && !ok(r.px)).length };
   }
   function dayLabel(t) {
     const fmt = (d) => new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
@@ -366,12 +391,12 @@
     return d === today ? "Today" : d === yest ? "Yesterday" : new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", weekday: "short", month: "short", day: "numeric" }).format(new Date(t));
   }
   const hm = (t) => new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" }).format(new Date(t));
-  // SNEK balance over the loaded window, rebuilt backwards from today's balance
+  // SNEK balance over the loaded window, rebuilt backwards from today's balance (no price interpolation, failed script txs excluded)
   function balanceSeries(w) {
-    const rows = w.act.rows; if (!rows.length || !ok(w.snek)) return [];
+    const rows = w.act.rows.filter((r) => r.ok !== false); if (!rows.length || !ok(w.snek)) return [];
     let bal = w.snek, px = price(); const pts = [{ t: Date.now(), bal, px }];
-    for (const r of rows) { pts.push({ t: r.time, bal, px: ok(r.px) ? r.px : null }); bal -= r.snek; pts.push({ t: r.time - 1000, bal, px: ok(r.px) ? r.px : null }); }
-    pts.reverse(); let lastPx = null; pts.forEach((p) => { if (ok(p.px)) lastPx = p.px; else p.px = lastPx; });
+    for (const r of rows) { const p = ok(r.px) ? r.px : null; pts.push({ t: r.time, bal, px: p }); bal -= r.snek; pts.push({ t: r.time - 1000, bal, px: p }); }
+    pts.reverse();
     const seen = new Set(); return pts.filter((p) => { const k = Math.floor(p.t / 1000); if (seen.has(k)) return false; seen.add(k); return true; }).map((p) => ({ time: Math.floor(p.t / 1000), bal: Math.max(0, p.bal), usd: ok(p.px) ? Math.max(0, p.bal) * p.px : null }));
   }
   let valChart = null;
@@ -388,9 +413,9 @@
   }
   function renderActivity(w) {
     const el = $("wAct"), st = w.act; if (!el || !st) return;
-    const rows = st.rows, P = st.pnl || {}, showN = st.show || 20;
+    const rows = st.rows, okRows = rows.filter((r) => r.ok !== false), P = st.pnl || {}, showN = st.show || 20;
     const since = st.from ? tz(st.from) : rows.length ? tz(rows[rows.length - 1].time) : "";
-    const sIn = rows.filter((r) => r.snek > 0).reduce((s, r) => s + r.snek, 0), sOut = -rows.filter((r) => r.snek < 0).reduce((s, r) => s + r.snek, 0), net = sIn - sOut;
+    const sIn = okRows.filter((r) => r.snek > 0).reduce((s, r) => s + r.snek, 0), sOut = -okRows.filter((r) => r.snek < 0).reduce((s, r) => s + r.snek, 0), net = sIn - sOut;
     const pn = (P.realized || 0) + (P.unreal || 0), hasP = ok(P.realized) || ok(P.unreal);
     const k = (l, v, cls) => '<div class="kpi"><div class="l">' + l + '</div><div class="v ' + (cls || "") + '">' + v + "</div></div>";
     let html = '<div class="row between wrap"><h3>Activity</h3><span class="muted small">' + n0(rows.length) + " txs since " + esc(since) + (st.capped ? " · more available" : "") + "</span></div>" +
@@ -402,7 +427,7 @@
     rows.slice(0, showN).forEach((r) => {
       const d = dayLabel(r.time); if (d !== lastDay) { html += '<li class="tday">' + esc(d) + "</li>"; lastDay = d; }
       const cls = r.snek > 0 ? "in" : r.snek < 0 ? "out" : "ada";
-      html += '<li class="titem ' + cls + '"><a href="https://cardanoscan.io/transaction/' + r.hash + '" target="_blank" rel="noopener"><span class="tdot"></span><span class="tmain"><b>' + esc(r.kind) + (r.ok ? "" : " ⚠ failed") + '</b><span class="muted small">' + hm(r.time) + (r.other ? " · +" + r.other + " other token" + (r.other > 1 ? "s" : "") : "") + '</span></span><span class="tval">' + (r.snek ? '<b class="' + (r.snek > 0 ? "up" : "down") + '">' + signed(r.snek) + " SNEK</b>" : "") + '<span class="muted small">' + (r.ada >= 0 ? "+" : "−") + cmp(Math.abs(r.ada)) + " ADA" + (ok(r.px) && r.snek ? " · ≈" + usdc(Math.abs(r.snek * r.px)) : "") + "</span></span></a></li>";
+      html += '<li class="titem ' + cls + '"><a href="https://cardanoscan.io/transaction/' + encodeURIComponent(r.hash) + '" target="_blank" rel="noopener"><span class="tdot"></span><span class="tmain"><b>' + esc(r.kind) + (r.ok ? "" : " ⚠ failed") + '</b><span class="muted small">' + hm(r.time) + (r.other ? " · +" + r.other + " other token" + (r.other > 1 ? "s" : "") : "") + '</span></span><span class="tval">' + (r.snek ? '<b class="' + (r.snek > 0 ? "up" : "down") + '">' + signed(r.snek) + " SNEK</b>" : "") + '<span class="muted small">' + (r.ada >= 0 ? "+" : "−") + cmp(Math.abs(r.ada)) + " ADA" + (ok(r.px) && r.snek ? " · ≈" + usdc(Math.abs(r.snek * r.px)) : "") + "</span></span></a></li>";
     });
     html += "</ol>" + '<div class="row gap wrap mt">' + (rows.length > showN ? '<button class="btn" data-act="actmore">Show more</button>' : "") + (st.capped ? '<button class="btn" data-act="actnext">Load newer txs</button>' : "") + (rows.length ? '<button class="btn" data-act="csv">⬇ CSV</button>' : "") + "</div>" +
       '<p class="muted small">PnL estimate covers only these transactions: SNEK in is valued at the hourly USD close when it arrived, SNEK out when it left' + (ok(P.realized) ? " (realized " + (P.realized >= 0 ? "+" : "−") + usdc(Math.abs(P.realized)) + ", unrealized " + ((P.unreal || 0) >= 0 ? "+" : "−") + usdc(Math.abs(P.unreal || 0)) + ")" : "") + '. Transfers between your own wallets count as in/out. Not financial or tax advice. From Yoroi’s public backend · this address only · times CT.</p>';
@@ -460,7 +485,7 @@
     const fb = $("wFeedFilters"); if (fb) fb.querySelectorAll("[data-fs],[data-fd]").forEach((b) => b.classList.toggle("on", b.dataset.fs ? b.dataset.fs === f.src : b.dataset.fd === f.side));
     feedList = list;
     el.innerHTML = list.length ? '<div class="wfeed">' + list.slice(0, 30).map((i) => '<div class="wfi ' + i.cls + '"><span class="wfic">' + i.icon + '</span><div class="grow"><div class="' + i.cls + '"><b>' + esc(i.text) + '</b></div><div class="muted small">' + esc(i.sub) + " · " + tz(i.t) + "</div>" + (i.usd ? '<div class="wfbar"><i style="width:' + Math.min(100, Math.log10(i.usd / min + 1) * 60) + '%"></i></div>' : "") + "</div>" +
-      (i.addr ? '<button class="linkbtn wopen" data-id="' + esc(i.addr) + '">Wallet</button>' : "") + (i.link ? ' <a class="linkbtn" href="' + i.link + '" target="_blank" rel="noopener">Tx</a>' : "") + (i.kind === "trades" ? ' <button class="linkbtn wshare" data-i="' + list.indexOf(i) + '" title="Share this whale move as an image">⇪</button>' : "") + "</div>").join("") + "</div>"
+      (i.addr ? '<button type="button" class="linkbtn wopen" data-id="' + esc(i.addr) + '">Wallet</button>' : "") + (i.link ? ' <a class="linkbtn" href="' + i.link + '" target="_blank" rel="noopener">Tx</a>' : "") + (i.kind === "trades" ? ' <button type="button" class="linkbtn wshare" data-i="' + list.indexOf(i) + '" title="Share this whale move as an image">⇪</button>' : "") + "</div>").join("") + "</div>"
       : '<div class="wempty small"><img src="assets/brand/snek-face-sleepy.webp" alt="" width="64" height="40" loading="lazy"><span>No whale moves match these filters right now. Try a lower threshold or “All”.</span></div>';
   }
 
@@ -493,12 +518,12 @@
         const vNow = p && ok(x.snek) ? x.snek * p : null, v0 = x.p0 && ok(x.snek0) ? x.snek0 * x.p0 : null, vPct = vNow && v0 ? ((vNow - v0) / v0) * 100 : null;
         const badge = (v, lbl) => (ok(v) ? '<span class="pbadge ' + (v > 0.005 ? "up" : v < -0.005 ? "down" : "") + '" title="' + lbl + '">' + (v > 0 ? "▲" : v < 0 ? "▼" : "•") + " " + Math.abs(v).toFixed(Math.abs(v) < 10 ? 2 : 1) + "%</span>" : "");
         return '<div class="witem wcardmini" style="--h1:' + hue(x.id) + '" data-id="' + esc(x.id) + '">' + avatarHTML(x.id, nm, x.avatar, 40) +
-          '<div class="wl"><button class="linkbtn wopen" data-id="' + esc(x.id) + '">' + esc(nm) + "</button>" + (x.ex ? ' <span class="vtag ex">exchange-like</span>' : "") +
+          '<div class="wl"><button type="button" class="linkbtn wopen" data-id="' + esc(x.id) + '">' + esc(nm) + "</button>" + (x.ex ? ' <span class="vtag ex">exchange-like</span>' : "") +
           '<div class="muted small mono">' + esc(short(x.id)) + "</div>" + ((nt.tags || []).length ? '<div class="wbadges">' + nt.tags.map((t) => '<span class="wtag">#' + esc(t) + "</span>").join("") + "</div>" : "") + "</div>" +
           '<div class="wspark" id="ws_' + esc(x.id.slice(-10)) + '"></div>' +
           '<div class="wr"><div class="wv">' + cmp(x.snek) + ' <span class="muted small">SNEK</span></div><div class="small muted">' + (vNow ? usdc(vNow) : "") + "</div>" +
           '<div class="wbadges r">' + badge(dPct, "SNEK balance change since tracked") + badge(vPct, "USD value change since tracked") + "</div>" +
-          '<div class="muted small">' + tz(x.last) + '</div></div><button class="icon-btn sm wdel" aria-label="Stop tracking" data-id="' + esc(x.id) + '">✕</button></div>';
+          '<div class="muted small">' + tz(x.last) + '</div></div><button type="button" class="icon-btn sm wdel" aria-label="Stop tracking" data-id="' + esc(x.id) + '">✕</button></div>';
       }).join("") + "</div>";
     shown.forEach((x) => { const s = document.getElementById("ws_" + x.id.slice(-10)); const h = x.hist.length > 1 ? x.hist : [[x.added, x.snek0], [x.last, x.snek]]; if (s && FX()) FX().spark(s, h.map((q) => q[1])); });
   }
@@ -528,10 +553,10 @@
     if (!rows || !rows.length) { el.innerHTML = '<tr><td class="muted small">Top-holder details unavailable right now.</td></tr>'; return; }
     $("wTopNote").textContent = "Updated " + tz(H.asOf) + " · Cardanoscan + Koios";
     el.innerHTML = "<tr><th>#</th><th>Wallet</th><th>SNEK</th><th>ADA</th><th>Staking</th><th>Handles</th><th>Txs 24h</th></tr>" + rows.map((w) => {
-      const nm = nameOf(w), s = signals(w);
+      const nm = nameOf(w), s = signals(w), target = w.address || w.stake || "";
       const staking = w.script ? "Contract" : !w.stake ? "No stake key" : w.stakeStatus === "registered" ? (w.pool ? (w.poolTicker ? esc(w.poolTicker) : "Delegated") : "Not delegated") : w.stakeStatus ? "Unregistered" : "–";
       const tag = s.contract ? (nm.kind === "label" ? '<span class="vtag dex">contract</span>' : "") : exLike(w) ? '<span class="vtag ex">exchange-like</span>' : "";
-      return '<tr class="wrow" data-addr="' + esc(w.address || "") + '" tabindex="0"><td>' + w.rank + '</td><td><button class="linkbtn">' + esc(nm.text) + "</button> " + tag + '<div class="muted small mono">' + esc(w.short) + "</div></td><td>" + cmp(w.snek) + ' <span class="muted small">' + w.pct + "%</span></td><td>" + (ok(w.ada) ? cmp(w.ada) : "–") + "</td><td>" + staking + "</td><td>" + (ok(w.handles) ? n0(w.handles) : "–") + "</td><td>" + (ok(w.tx24) ? n0(w.tx24) + (w.tx24Capped ? "+" : "") : "–") + "</td></tr>";
+      return '<tr class="wrow" data-addr="' + esc(target) + '"><td>' + w.rank + '</td><td><button type="button" class="linkbtn">' + esc(nm.text) + "</button> " + tag + '<div class="muted small mono">' + esc(w.short) + "</div></td><td>" + cmp(w.snek) + ' <span class="muted small">' + w.pct + "%</span></td><td>" + (ok(w.ada) ? cmp(w.ada) : "–") + "</td><td>" + staking + "</td><td>" + (ok(w.handles) ? n0(w.handles) : "–") + "</td><td>" + (ok(w.tx24) ? n0(w.tx24) + (w.tx24Capped ? "+" : "") : "–") + "</td></tr>";
     }).join("");
   }
 
@@ -540,7 +565,11 @@
     const c = $("followCard"); if (!c) return;
     // Always visible (pinned at the top by default). "Not now" shrinks it to a slim bar for 30 days instead of hiding it.
     c.hidden = false;
-    const compact = (on) => { c.classList.toggle("compact", on); window.dispatchEvent(new Event("resize")); };
+    const compact = (on) => {
+      c.classList.toggle("compact", on);
+      if (on) document.documentElement.dataset.followCompact = "1"; else delete document.documentElement.dataset.followCompact;
+      window.dispatchEvent(new Event("resize"));
+    };
     compact(Date.now() < store.get("snek-follow-until", 0));
     $("followClose").addEventListener("click", () => { compact(true); store.set("snek-follow-until", Date.now() + 30 * 86400000); });
     const o = $("followOpen"); if (o) o.addEventListener("click", () => { compact(false); store.set("snek-follow-until", 0); });
@@ -599,7 +628,7 @@
     });
     const openRow = (tr) => { if (tr && tr.dataset.addr) { $("wInput").value = tr.dataset.addr; lookup(tr.dataset.addr); $("wProfile").scrollIntoView({ behavior: "smooth", block: "center" }); } };
     $("wTop").addEventListener("click", (e) => openRow(e.target.closest(".wrow")));
-    $("wTop").addEventListener("keydown", (e) => { if (e.key === "Enter") openRow(e.target.closest(".wrow")); });
+    $("wTop").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.target.closest("button,a")) openRow(e.target.closest(".wrow")); });
     renderTop(); renderWatch();
     setTimeout(refreshWatch, 8000); setInterval(refreshWatch, 300000);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && watch().some((x) => Date.now() - x.last > 300000)) refreshWatch(); });

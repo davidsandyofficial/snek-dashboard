@@ -5,7 +5,12 @@
   "use strict";
   const BASE = "assets/history/";
   const idx = {}, chunks = {};
-  const getJSON = (u) => fetch(u, { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); });
+  const getJSON = (u) => {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), 12000);
+    return fetch(u, { cache: "no-cache", signal: c.signal })
+      .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .finally(() => clearTimeout(t));
+  };
   function index(iv) {
     const c = idx[iv];
     if (c && Date.now() - c.t < 600000) return c.p;
