@@ -23,8 +23,8 @@
   }
   function chartHash() {
     const st = window.SNEKAPP && SNEKAPP.state && SNEKAPP.state.chart; if (!st) return "chart=1H";
-    const ind = window.SNEKIND ? SNEKIND.active().map((c) => c.id).join(",") : "";
-    return "chart=" + st.iv + (st.cur === "ada" ? "&cur=ada" : "") + (st.type === "line" ? "&type=line" : "") + (ind ? "&ind=" + ind : "");
+    const hasInd = !!window.SNEKIND, ind = hasInd ? SNEKIND.active().map((c) => c.id).join(",") : "";
+    return "chart=" + st.iv + (st.cur === "ada" ? "&cur=ada" : "") + (st.type === "line" ? "&type=line" : "") + (hasInd ? "&ind=" + (ind || "none") : "");
   }
 
   // ---------- branded canvas frame ----------
@@ -121,27 +121,36 @@
   function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 
   // ---------- share sheet ----------
-  let sheet = null, cur = null;
+  let sheet = null, cur = null, prevFocus = null;
+  function revokePreview() { if (sheet && sheet._blobUrl) { URL.revokeObjectURL(sheet._blobUrl); sheet._blobUrl = null; } }
   function open(o) {
     o = o || {}; cur = o; const url = o.url || linkFor(o);
     const text = o.text || "Tracking $SNEK on this free, fan-made dashboard by @DavidSandy 🐍 Live price, chart, whales and wallets.";
-    if (!sheet) { sheet = document.createElement("div"); sheet.className = "spanel share"; sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-modal", "true"); sheet.setAttribute("aria-label", "Share"); document.body.appendChild(sheet); sheet.addEventListener("click", onClick); sheet.addEventListener("change", onToggle); }
+    if (!sheet) {
+      sheet = document.createElement("div"); sheet.className = "spanel share"; sheet.hidden = true; sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-modal", "true"); sheet.setAttribute("aria-label", "Share"); document.body.appendChild(sheet);
+      sheet.addEventListener("click", onClick); sheet.addEventListener("change", onToggle);
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape" && sheet && !sheet.hidden) close(); });
+    }
+    if (sheet.hidden !== false) prevFocus = document.activeElement;
+    revokePreview();
     sheet.innerHTML = '<div class="sback" data-x></div><div class="ssheet"><div class="shead"><img src="assets/brand/snek-face-grin.webp" alt="" width="40" height="24"><b class="grow">' + esc(o.title || "Share") + '</b><button type="button" class="icon-btn sm" data-x aria-label="Close">✕</button></div><div class="sbody">' +
-      (o.png ? '<div class="shprev"><div class="skel h120"></div></div>' : "") +
+      (o.png ? '<div class="shprev"><div class="skel fill"></div></div>' : "") +
       (o.toggle ? '<label class="shtgl"><input type="checkbox" id="shTgl"' + (o.toggle.on ? " checked" : "") + "> " + esc(o.toggle.label) + "</label>" : "") +
       '<textarea id="shText" rows="3" maxlength="260">' + esc(text) + '</textarea><div class="shlink mono small">' + esc(url) + "</div>" +
       '<div class="shbtns"><button type="button" class="btn primary" data-sh="x">𝕏 Post on X</button>' + (navigator.share ? '<button type="button" class="btn" data-sh="native">↗ Share…</button>' : "") + '<button type="button" class="btn" data-sh="copy">🔗 Copy link</button>' + (o.png ? '<button type="button" class="btn" data-sh="png">⬇ Save image</button>' : "") + "</div>" +
       (o.png ? '<p class="muted small">On X, attach the saved image to your post. Your phone’s Share… can send the image directly.</p>' : "") +
       '<p class="muted small">Nothing is posted for you. You review and send it yourself. Fan-made dashboard, not affiliated with SNEK.</p></div></div>';
     sheet.hidden = false; requestAnimationFrame(() => sheet.classList.add("open"));
+    const cb = sheet.querySelector("button[data-x]"); if (cb) cb.focus({ preventScroll: true });
     cur.url = url; cur.blob = null;
     render(o);
   }
   function render(o) {
-    cur.blob = null; const pv0 = sheet.querySelector(".shprev"); if (pv0 && o.png) pv0.innerHTML = '<div class="skel h120"></div>';
+    cur.blob = null; revokePreview();
+    const pv0 = sheet.querySelector(".shprev"); if (pv0 && o.png) pv0.innerHTML = '<div class="skel fill"></div>';
     const on = o.toggle ? !!o.toggle.on : undefined;
     const tok = (cur.tok = (cur.tok || 0) + 1);
-    if (o.png) o.png(on).then((c) => new Promise((res) => c.toBlob(res, "image/png"))).then((b) => { if (tok !== cur.tok) return; cur.blob = b; const pv = sheet.querySelector(".shprev"); if (pv) { const u = URL.createObjectURL(b); pv.innerHTML = '<img src="' + u + '" alt="Share image preview">'; } }).catch((e) => { const pv = sheet.querySelector(".shprev"); if (pv) pv.innerHTML = '<p class="small warn">Couldn’t make the image: ' + esc(e.message) + "</p>"; });
+    if (o.png) o.png(on).then((c) => new Promise((res) => c.toBlob(res, "image/png"))).then((b) => { if (tok !== cur.tok) return; cur.blob = b; const pv = sheet.querySelector(".shprev"); if (pv) { revokePreview(); const u = URL.createObjectURL(b); sheet._blobUrl = u; pv.innerHTML = '<img src="' + u + '" width="1200" height="675" alt="Share image preview">'; } }).catch((e) => { const pv = sheet.querySelector(".shprev"); if (pv) pv.innerHTML = '<p class="small warn">Couldn’t make the image: ' + esc(e.message) + "</p>"; });
   }
   function onToggle(e) {
     if (!cur || !cur.toggle || e.target.id !== "shTgl") return;
@@ -149,7 +158,13 @@
     if (cur.toggle.apply) { const r = cur.toggle.apply(cur.toggle.on) || {}; if (r.text != null && $("shText")) $("shText").value = r.text; if (r.url) { cur.url = r.url; const l = sheet.querySelector(".shlink"); if (l) l.textContent = r.url; } }
     render(cur);
   }
-  function close() { if (!sheet) return; sheet.classList.remove("open"); setTimeout(() => { sheet.hidden = true; }, 220); }
+  function close() {
+    if (!sheet || sheet.hidden) return;
+    sheet.classList.remove("open");
+    setTimeout(() => { if (!sheet.classList.contains("open")) { sheet.hidden = true; revokePreview(); } }, 180);
+    if (prevFocus && prevFocus.focus) { try { prevFocus.focus({ preventScroll: true }); } catch (e) {} }
+    prevFocus = null;
+  }
   function onClick(e) {
     if (e.target.closest("[data-x]")) return close();
     const b = e.target.closest("[data-sh]"); if (!b || !cur) return;
@@ -193,7 +208,7 @@
   function init() {
     // section deep link (#s=wallets) and chart deep link (#chart=…) scroll into place once the page settles
     const h = location.hash, s = h.match(/^#s=([a-z]+)/), c = h.match(/^#chart=/);
-    if (s || c) setTimeout(() => { if (window.SNEKLAYOUT) SNEKLAYOUT.goto(s ? s[1] : "chart"); }, 900);
+    if (s || c) setTimeout(() => { if (window.SNEKLAYOUT) SNEKLAYOUT.goto(s ? s[1] : "chart"); }, 200);
     const cb = $("chartShare"); if (cb) cb.addEventListener("click", () => API.chart());
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();

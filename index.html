@@ -26,8 +26,8 @@
 <meta name="twitter:image" content="https://davidsandyofficial.github.io/snek-dashboard/assets/og/og.png">
 <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
 <link rel="stylesheet" href="assets/style.css">
-<script>try{var d=document.documentElement,t=localStorage.getItem("snek-theme"),s=JSON.parse(localStorage.getItem("snek-settings")||"{}");if(s.theme||t)d.dataset.theme=s.theme||t;if(s.density)d.dataset.density=s.density;if(s.fs)d.dataset.fs=s.fs;if(s.bg)d.dataset.bg=s.bg;if(s.fx===false)d.classList.add("nofx");if(s.accent&&/^#[0-9a-f]{6}$/i.test(s.accent))d.style.setProperty("--snek",s.accent);
-/* chart deep link: #chart=1D&cur=ada&type=line&ind=rsi,macd */var m=location.hash.match(/^#chart=([^&]+)(.*)$/);if(m){var q={};m[2].split("&").forEach(function(p){var k=p.split("=");if(k[0])q[k[0]]=decodeURIComponent(k[1]||"")});if(/^(5m|15m|1H|4H|1D)$/.test(m[1]))localStorage.setItem("snek-iv",JSON.stringify(m[1]));if(q.cur==="ada"||q.cur==="usd")localStorage.setItem("snek-cur",JSON.stringify(q.cur));if(q.type==="line"||q.type==="candle")localStorage.setItem("snek-type",JSON.stringify(q.type));if(q.ind!==undefined){var on=q.ind.split(","),o=JSON.parse(localStorage.getItem("snek-ind")||"{}");["sma1","sma2","ema1","ema2","bb","vwap","volma","rsi","macd","stochrsi","atr"].concat(Object.keys(o)).forEach(function(id){o[id]=o[id]||{};o[id].on=on.indexOf(id)>=0});localStorage.setItem("snek-ind",JSON.stringify(o))}}}catch(e){}</script>
+<script>try{var d=document.documentElement,t=localStorage.getItem("snek-theme"),s=JSON.parse(localStorage.getItem("snek-settings")||"{}");if(s.theme||t)d.dataset.theme=s.theme||t;if(s.density)d.dataset.density=s.density;if(s.fs)d.dataset.fs=s.fs;if(s.bg)d.dataset.bg=s.bg;if(s.fx===false)d.classList.add("nofx");if(s.accent&&/^#[0-9a-f]{6}$/i.test(s.accent))d.style.setProperty("--snek",s.accent);if(Date.now()>+(JSON.parse(localStorage.getItem("snek-notice-until")||"0")||0))d.dataset.notice="1";if(Date.now()<+(JSON.parse(localStorage.getItem("snek-follow-until")||"0")||0))d.dataset.followCompact="1";
+/* chart deep link: #chart=1D&cur=ada&type=line&ind=rsi,macd */var m=location.hash.match(/^#chart=([^&]+)(.*)$/);if(m){var q={};m[2].split("&").forEach(function(p){var k=p.split("=");if(k[0])q[k[0]]=decodeURIComponent(k[1]||"")});if(/^(5m|15m|1H|4H|1D)$/.test(m[1]))localStorage.setItem("snek-iv",JSON.stringify(m[1]));if(q.cur==="ada"||q.cur==="usd")localStorage.setItem("snek-cur",JSON.stringify(q.cur));if(q.type==="line"||q.type==="candle")localStorage.setItem("snek-type",JSON.stringify(q.type));if(q.ind!==undefined){var on=(!q.ind||q.ind==="none")?[]:q.ind.split(","),o=JSON.parse(localStorage.getItem("snek-ind")||"{}");["sma1","sma2","ema1","ema2","bb","vwap","volma","rsi","macd","stochrsi","atr"].concat(Object.keys(o)).forEach(function(id){o[id]=o[id]||{};o[id].on=on.indexOf(id)>=0});localStorage.setItem("snek-ind",JSON.stringify(o))}}}catch(e){}</script>
 </head>
 <body>
 <a class="skip" href="#overview">Skip to content</a>
@@ -41,31 +41,42 @@
   <div class="brand"><img src="assets/brand/snek-logomark.svg" alt="SNEK logomark" class="logo" width="34" height="32"><div><h1>SNEK Dashboard</h1><span class="fanbadge" title="This is an unofficial, community-made dashboard. It is not affiliated with or endorsed by SNEK.">Fan-made · Unofficial · Not affiliated with SNEK</span></div></div>
   <div class="ticker" aria-live="polite"><span id="tSpark" class="spark"></span><div class="tcol"><span id="tPrice" class="skel w80">&nbsp;</span><span id="tChg" class="chg"></span></div></div>
   <div class="actions">
-    <button id="shareBtn" class="icon-btn" aria-label="Share" title="Share">↗</button>
+    <button id="paletteBtn" class="icon-btn" type="button" aria-label="Search and commands (Ctrl+K)" title="Search &amp; commands (⌘K / Ctrl+K or /)">⌕</button>
+    <button id="shareBtn" class="icon-btn" type="button" aria-label="Share" title="Share">↗</button>
     <button id="layoutBtn" class="pill-btn" type="button" title="Customize layout: drag, pin, hide widgets or pick a preset"><span aria-hidden="true">✎</span><span>Customize</span></button>
-    <button id="settingsBtn" class="icon-btn" aria-label="Settings" title="Settings (,)">⚙</button>
-    <button id="themeBtn" class="icon-btn" aria-label="Switch theme" title="Theme">◐</button>
-    <button id="refreshBtn" class="icon-btn" aria-label="Refresh now" title="Refresh">⟳</button>
+    <button id="settingsBtn" class="icon-btn" type="button" aria-label="Settings" title="Settings (,)">⚙</button>
+    <button id="themeBtn" class="icon-btn" type="button" aria-label="Switch theme" title="Theme">◐</button>
+    <button id="refreshBtn" class="icon-btn" type="button" aria-label="Refresh now" title="Refresh">⟳</button>
   </div>
 </header>
 <div class="statusbar"><span id="statusDot" class="dot"></span><span id="statusText">Loading…</span></div>
 <div id="fanNotice" class="notice" role="note" hidden>
   <img src="assets/brand/snek-face-love.webp" alt="" width="48" height="35">
   <p><b>Heads up: this is a fan-made dashboard.</b> It's built by a community member, is not affiliated with or endorsed by SNEK, and is not financial advice. Official site: <a href="https://www.snek.com/" target="_blank" rel="noopener">snek.com</a>.</p>
-  <button id="fanNoticeClose" class="btn">Got it</button>
+  <button id="fanNoticeClose" class="btn" type="button">Got it</button>
 </div>
 
 <nav class="tabs" aria-label="Sections">
   <a href="#overview" data-tab="overview"><span>◎</span>Overview</a>
   <a href="#chart" data-tab="chart"><span>📈</span>Chart</a>
-  <a href="#holders" data-tab="holders"><span>👥</span>Holders</a>
+  <a href="#holders" data-tab="holders" class="mhide"><span>👥</span>Holders</a>
   <a href="#wallets" data-tab="wallets"><span>🔎</span>Wallets</a>
-  <a href="#pools" data-tab="pools"><span>💧</span>Pools</a>
+  <a href="#pools" data-tab="pools" class="mhide"><span>💧</span>Pools</a>
   <a href="#trades" data-tab="trades"><span>⇄</span>Trades</a>
-  <a href="#tools" data-tab="tools"><span>🧰</span>Tools</a>
+  <a href="#tools" data-tab="tools" class="mhide"><span>🧰</span>Tools</a>
+  <a href="#more" class="tmore" role="button" aria-haspopup="dialog"><span>☰</span>More</a>
 </nav>
 
 <main id="wgrid" class="wgrid">
+    <div class="card w follow pinned" id="followCard" data-w="follow" data-tab="overview" data-title="Built by @DavidSandy" data-size="12">
+      <img src="assets/brand/snek-face-happy.webp" alt="" width="64" height="44" loading="eager">
+      <div class="grow">
+        <div class="ftitle">Built by <a href="https://x.com/DavidSandy" target="_blank" rel="noopener">@DavidSandy</a></div>
+        <p>I built this free, fan-made SNEK dashboard. Follow @DavidSandy on X for new features first, SNEK data insights, and to request what gets built next.</p>
+        <div class="row gap wrap"><a class="btn primary nowrap" href="https://x.com/intent/follow?screen_name=DavidSandy" target="_blank" rel="noopener">Follow @DavidSandy on X</a><button class="btn" id="followClose" type="button">Not now</button><button class="btn fexpand" id="followOpen" type="button" aria-label="Show more">More</button></div>
+        <p class="muted small">Personal fan project · not affiliated with SNEK · no ads</p>
+      </div>
+    </div>
     <div class="card w hero" id="overview" data-w="price" data-tab="overview" data-title="Price & key stats" data-size="8">
       <div>
         <div class="muted small" id="pairLbl">SNEK / USD</div>
@@ -74,28 +85,19 @@
         <div class="muted small pricesrc" id="priceSrc"></div>
       </div>
       <figure class="hero-art" aria-hidden="true"><img src="assets/brand/snek-mascot-front.webp" alt="" width="311" height="360" loading="eager"><figcaption>Fan art use · © SNEK</figcaption></figure>
-      <div class="kpis" id="kpis"><div class="kpi skel h56"></div><div class="kpi skel h56"></div><div class="kpi skel h56"></div><div class="kpi skel h56"></div></div>
+      <div class="kpis" id="kpis"><div class="kpi skel h56"></div><div class="kpi skel h56"></div><div class="kpi skel h56"></div><div class="kpi skel h56"></div><div class="kpi skel h56"></div><div class="kpi skel h56"></div><div class="kpi skel h56"></div></div>
     </div>
     <div class="card w" data-w="venues" data-tab="overview" data-title="Live prices by venue" data-size="4">
-      <div class="row between wrap"><h2>Live prices by venue</h2><span class="muted small">Ticks in real time · pauses when this tab is hidden</span></div>
+      <div class="row between wrap"><h2>Live prices by venue</h2><span class="muted small">Ticks in real time · pauses when hidden</span></div>
       <div class="table-wrap"><table id="liveVenues"><tr><td><div class="skel h56"></div></td></tr></table></div>
-      <p class="muted small">Headline USD price = on-chain SNEK/ADA from Cardano DEXes (DexHunter aggregate, every 4 s; DexScreener fallback) × live ADA/USD (Kraken and Coinbase WebSockets). On-chain prices can only move once per Cardano block (~20 s). USDT pairs are shown as USD.</p>
+      <p class="muted small">Headline USD price = on-chain SNEK/ADA from Cardano DEXes (DexHunter aggregate, every 4 s; DexScreener fallback) × live ADA/USD (Kraken and Coinbase WebSockets). Spread % compares each CEX vs live Cardano DEXes.</p>
     </div>
-    <div class="card w" data-w="stats" data-tab="overview" data-title="Token stats" data-size="6">
+    <div class="card w" data-w="stats" data-tab="overview" data-title="Token stats" data-size="12">
       <h2>Token stats</h2>
-      <dl class="props" id="stats"><dt class="skel w120">&nbsp;</dt><dd class="skel w120">&nbsp;</dd></dl>
+      <dl class="props props-grid" id="stats"><dt class="skel w120">&nbsp;</dt><dd class="skel w120">&nbsp;</dd></dl>
       <div class="row wrap gap mt">
-        <button id="copyPolicy" class="btn">Copy policy ID</button>
+        <button id="copyPolicy" class="btn" type="button">Copy policy ID</button>
         <span class="mono small muted">279c909f348e533da5808898f87f9a14bb2c3dfbbacccd631d927a3f</span>
-      </div>
-    </div>
-    <div class="card w follow" id="followCard" data-w="follow" data-tab="overview" data-title="Built by @DavidSandy" data-size="12">
-      <img src="assets/brand/snek-face-happy.webp" alt="" width="64" height="44" loading="lazy">
-      <div class="grow">
-        <div class="ftitle">Built by <a href="https://x.com/DavidSandy" target="_blank" rel="noopener">@DavidSandy</a></div>
-        <p>I built this free, fan-made SNEK dashboard. Follow @DavidSandy on X for new features first, SNEK data insights, and to request what gets built next.</p>
-        <div class="row gap wrap"><a class="btn primary" href="https://x.com/intent/follow?screen_name=DavidSandy" target="_blank" rel="noopener">Follow @DavidSandy on X</a><button class="btn" id="followClose" type="button">Not now</button><button class="btn fexpand" id="followOpen" type="button" aria-label="Show more">More</button></div>
-        <p class="muted small">Personal fan project · not affiliated with SNEK · no ads</p>
       </div>
     </div>
 
@@ -105,14 +107,15 @@
         <div class="chips" id="ivChips" role="group" aria-label="Interval"></div>
       </div>
       <div class="row wrap gap mt">
-        <div class="seg" id="typeSeg" role="group" aria-label="Chart type"><button data-v="candle">Candles</button><button data-v="line">Line</button></div>
-        <div class="seg" id="curSeg" role="group" aria-label="Currency"><button data-v="usd">USD</button><button data-v="ada">ADA</button></div>
+        <div class="seg" id="typeSeg" role="group" aria-label="Chart type"><button type="button" data-v="candle">Candles</button><button type="button" data-v="line">Line</button></div>
+        <div class="seg" id="curSeg" role="group" aria-label="Currency"><button type="button" data-v="usd">USD</button><button type="button" data-v="ada">ADA</button></div>
         <button class="btn ind-btn" id="indBtn" type="button" aria-haspopup="dialog">ƒx Indicators</button>
+        <button class="btn" id="chartAlertBtn" type="button" title="Draw or add a price alert line on the chart">🔔 + Alert</button>
         <button class="btn" id="chartShare" type="button" title="Share this chart as an image">⇪ Share</button>
       </div>
       <div class="legend-ohlc" id="ohlc">&nbsp;</div>
       <div id="tvchart" class="tvchart"><div class="skel fill"></div></div>
-      <p class="muted small">Recent candles: main Minswap SNEK/ADA pool via GeckoTerminal, last candle refreshes every 60 s. Older candles come from a history file the site’s GitHub Action grows every day: on-chain candles for the last ~180 days, and before that Gate.io SNEK/USDT (marked “CEX · Gate”; the ADA view divides by Gate ADA/USDT). Daily and 4H go back to Dec 27, 2023 (Gate listing); scroll left to load older candles. Pinch or scroll to zoom, drag to pan. Times in CT. Charting by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView</a> Lightweight Charts™.</p>
+      <p class="muted small">Recent candles: main Minswap SNEK/ADA pool via GeckoTerminal, active bar ticks live between 60 s candle syncs. Older candles come from a history file the site’s GitHub Action grows every day: on-chain candles for the last ~180 days, and before that Gate.io SNEK/USDT (marked “CEX · Gate”; the ADA view divides by Gate ADA/USDT). Daily and 4H go back to Dec 27, 2023 (Gate listing); scroll left to load older candles. Pinch or scroll to zoom, drag to pan. Times in CT. Charting by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView</a> Lightweight Charts™.</p>
     </div>
 
     <div class="card w" id="holders" data-w="holders" data-tab="holders" data-title="Holders" data-size="12">
@@ -123,7 +126,7 @@
         <div><h3>Concentration by rank</h3><div id="rankChart"><div class="skel h120"></div></div></div>
       </div>
       <h3>Top 10 wallets map</h3>
-      <div id="treemap" class="treemap"><div class="skel h160"></div></div>
+      <div id="treemap" class="treemap"><div class="skel fill"></div></div>
       <div class="table-wrap"><table id="holdersTable"></table></div>
     </div>
 

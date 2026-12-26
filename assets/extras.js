@@ -40,7 +40,7 @@
     "Staking": "Whether the wallet's stake key is delegated, and to which pool (Yoroi backend).",
     "Net SNEK": "SNEK received minus SNEK sent in the transactions shown.",
   };
-  let pop = null;
+  let pop = null, helpBtn = null, helpClosedAt = 0;
   function decorate() {
     document.querySelectorAll(".kpi .l:not([data-h]), dl.props dt:not([data-h])").forEach((el) => {
       el.dataset.h = "1"; const key = el.textContent.trim(); if (!HELP[key]) return;
@@ -52,13 +52,22 @@
   function showHelp(b) {
     if (!pop) { pop = document.createElement("div"); pop.className = "hpop"; pop.setAttribute("role", "tooltip"); pop.id = "hpop"; document.body.appendChild(pop); }
     if (pop.dataset.for === b.dataset.help && !pop.hidden) { hideHelp(); return; }
-    pop.dataset.for = b.dataset.help; pop.innerHTML = "<b>" + esc(b.dataset.help) + "</b><span>" + esc(HELP[b.dataset.help]) + "</span>"; pop.hidden = false;
+    const warm = !pop.hidden || Date.now() - helpClosedAt < 400;
+    if (helpBtn && helpBtn !== b) helpBtn.removeAttribute("aria-describedby");
+    helpBtn = b;
+    pop.dataset.for = b.dataset.help; pop.innerHTML = "<b>" + esc(b.dataset.help) + "</b><span>" + esc(HELP[b.dataset.help]) + "</span>";
+    if (warm) pop.dataset.instant = "1"; else delete pop.dataset.instant;
+    pop.hidden = false;
     const r = b.getBoundingClientRect(), w = Math.min(280, innerWidth - 24); pop.style.width = w + "px";
     pop.style.left = Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2)) + "px";
     const below = r.bottom + 8 + pop.offsetHeight < innerHeight; pop.style.top = (below ? r.bottom + 8 : r.top - pop.offsetHeight - 8) + scrollY + "px";
-    b.setAttribute("aria-describedby", "hpop"); requestAnimationFrame(() => pop.classList.add("in"));
+    b.setAttribute("aria-describedby", "hpop");
+    if (warm) pop.classList.add("in"); else { pop.classList.remove("in"); requestAnimationFrame(() => pop && pop.classList.add("in")); }
   }
-  function hideHelp() { if (pop) { pop.hidden = true; pop.classList.remove("in"); pop.dataset.for = ""; } }
+  function hideHelp() {
+    if (pop && !pop.hidden) { helpClosedAt = Date.now(); pop.hidden = true; pop.classList.remove("in"); delete pop.dataset.instant; pop.dataset.for = ""; }
+    if (helpBtn) { helpBtn.removeAttribute("aria-describedby"); helpBtn = null; }
+  }
 
   // ---------------- command palette ----------------
   const TABS = [["overview", "Overview", "◎"], ["chart", "Chart", "📈"], ["holders", "Holders", "👥"], ["wallets", "Wallets", "🔎"], ["pools", "Pools", "💧"], ["trades", "Trades", "⇄"], ["tools", "Tools", "🧰"]];
@@ -92,25 +101,35 @@
   }
   const b64 = (o) => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const looksWallet = (q) => /^\$[a-z0-9_.-]{1,15}$/i.test(q) || /^(addr1|stake1)[0-9a-z]{20,}$/i.test(q);
-  let pal = null, palItems = [], palSel = 0;
-  function palette() {
+  let pal = null, palItems = [], palSel = 0, palTrigger = null;
+  function palette(viaKb) {
+    const prev = document.activeElement;
     closeAll();
+    palTrigger = prev && prev !== document.body ? prev : null;
     if (!pal) {
       pal = document.createElement("div"); pal.className = "pal"; pal.setAttribute("role", "dialog"); pal.setAttribute("aria-modal", "true"); pal.setAttribute("aria-label", "Search and commands");
-      pal.innerHTML = '<div class="palback" data-x></div><div class="palbox"><div class="palin"><span aria-hidden="true">⌕</span><input id="palQ" type="search" autocomplete="off" spellcheck="false" placeholder="Search sections, widgets, actions, or paste a $handle / address" aria-controls="palList"><kbd>Esc</kbd></div><ul id="palList" role="listbox"></ul><div class="palfoot muted small">↑↓ to move · Enter to run · ⌘K / Ctrl+K or / opens this anywhere</div></div>';
+      pal.innerHTML = '<div class="palback" data-x></div><div class="palbox"><div class="palin"><span aria-hidden="true">⌕</span><input id="palQ" type="search" role="combobox" aria-expanded="true" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Search sections, widgets, actions, or paste a $handle / address" aria-controls="palList"><kbd>Esc</kbd></div><ul id="palList" role="listbox"></ul><div class="palfoot muted small">↑↓ to move · Enter to run · ⌘K / Ctrl+K or / opens this anywhere</div></div>';
       document.body.appendChild(pal);
-      pal.addEventListener("click", (e) => { if (e.target.closest("[data-x]")) return closePal(); const li = e.target.closest("[data-i]"); if (li) runItem(+li.dataset.i); });
+      pal.addEventListener("click", (e) => { if (e.target.closest("[data-x]")) return closePal(true); const li = e.target.closest("[data-i]"); if (li) runItem(+li.dataset.i); });
       pal.addEventListener("input", (e) => { if (e.target.id === "palQ") { palSel = 0; listPal(); } });
       pal.addEventListener("keydown", (e) => {
         if (e.key === "ArrowDown") { e.preventDefault(); palSel = Math.min(palItems.length - 1, palSel + 1); listPal(true); }
         else if (e.key === "ArrowUp") { e.preventDefault(); palSel = Math.max(0, palSel - 1); listPal(true); }
         else if (e.key === "Enter") { e.preventDefault(); runItem(palSel); }
-        else if (e.key === "Escape") { e.preventDefault(); closePal(); }
+        else if (e.key === "Escape") { e.preventDefault(); closePal(true); }
       });
     }
-    pal.hidden = false; $("palQ").value = ""; palSel = 0; listPal(); requestAnimationFrame(() => { pal.classList.add("open"); $("palQ").focus(); });
+    pal.classList.toggle("kb", !!viaKb);
+    pal.hidden = false; $("palQ").value = ""; palSel = 0; listPal();
+    if (viaKb) { pal.classList.add("open"); $("palQ").focus(); }
+    else requestAnimationFrame(() => { pal.classList.add("open"); $("palQ").focus(); });
   }
-  function closePal() { if (!pal || pal.hidden) return; pal.classList.remove("open"); pal.hidden = true; }
+  function closePal(restore) {
+    if (!pal || pal.hidden) return;
+    pal.classList.remove("open", "kb"); pal.hidden = true;
+    if (restore && palTrigger && palTrigger.focus) { try { palTrigger.focus({ preventScroll: true }); } catch (e) {} }
+    palTrigger = null;
+  }
   function score(q, s) { s = s.toLowerCase(); if (!q) return 1; if (s.startsWith(q)) return 3; if (s.includes(" " + q)) return 2.5; if (s.includes(q)) return 2; let i = 0; for (const ch of s) if (ch === q[i]) i++; return i === q.length ? 1 : 0; }
   function listPal(keepScroll) {
     const raw = $("palQ").value.trim(), q = raw.toLowerCase(), items = [];
@@ -122,15 +141,18 @@
     if (q) palItems.sort((a, b) => b.s - a.s);
     palItems = palItems.slice(0, 40);
     let g = "";
-    $("palList").innerHTML = palItems.length ? palItems.map((x, i) => { const head = !q && x.g !== g ? '<li class="palg" role="presentation">' + (g = x.g) + "</li>" : ""; return head + '<li role="option" data-i="' + i + '" class="' + (i === palSel ? "on" : "") + '" aria-selected="' + (i === palSel) + '"><span class="pali">' + x.i + '</span><span class="palt"><b>' + esc(x.k) + "</b><span>" + esc(x.d) + "</span></span></li>"; }).join("") : '<li class="palnone muted">No matches. Try “chart”, “holder”, “theme” or paste a $handle.</li>';
+    $("palList").innerHTML = palItems.length ? palItems.map((x, i) => { const head = !q && x.g !== g ? '<li class="palg" role="presentation">' + (g = x.g) + "</li>" : ""; return head + '<li id="palOpt_' + i + '" role="option" data-i="' + i + '" class="' + (i === palSel ? "on" : "") + '" aria-selected="' + (i === palSel) + '"><span class="pali">' + x.i + '</span><span class="palt"><b>' + esc(x.k) + "</b><span>" + esc(x.d) + "</span></span></li>"; }).join("") : '<li class="palnone muted">No matches. Try “chart”, “holder”, “theme” or paste a $handle.</li>';
+    $("palQ").setAttribute("aria-activedescendant", palItems.length ? "palOpt_" + palSel : "");
     const on = $("palList").querySelector("li.on"); if (on && keepScroll) on.scrollIntoView({ block: "nearest" });
   }
-  function runItem(i) { const x = palItems[i]; if (!x) return; closePal(); setTimeout(() => x.run(), 30); }
+  function runItem(i) { const x = palItems[i]; if (!x) return; closePal(false); setTimeout(() => x.run(), 30); }
 
   // ---------------- mobile "More" sheet ----------------
-  let more = null;
+  let more = null, moreTrigger = null;
   function moreSheet() {
+    const prev = document.activeElement;
     closeAll();
+    moreTrigger = prev && prev !== document.body ? prev : null;
     if (!more) {
       more = document.createElement("div"); more.className = "msheet"; more.setAttribute("role", "dialog"); more.setAttribute("aria-modal", "true"); more.setAttribute("aria-label", "More");
       more.innerHTML = '<div class="palback" data-x></div><div class="mbox"><div class="mgrip" aria-hidden="true"></div><div class="mgrid">' +
@@ -139,22 +161,36 @@
         '</div><p class="muted small">Fan-made · not affiliated with SNEK</p></div>';
       document.body.appendChild(more);
       more.addEventListener("click", (e) => {
-        if (e.target.closest("[data-x]")) return closeMore();
-        const g = e.target.closest("[data-goto]"); if (g) { closeMore(); goto(g.dataset.goto); return; }
-        const m = e.target.closest("[data-m]"); if (!m) return; closeMore();
-        ({ search: palette, share: () => SNEKSHARE && SNEKSHARE.price(), layout: () => SNEKLAYOUT && SNEKLAYOUT.setEditing(true), settings: () => SNEKSET && SNEKSET.open(), tour: () => tour(0), theme: () => $("themeBtn") && $("themeBtn").click() })[m.dataset.m]();
+        if (e.target.closest("[data-x]")) return closeMore(true);
+        const g = e.target.closest("[data-goto]"); if (g) { closeMore(false); goto(g.dataset.goto); history.replaceState(null, "", "#" + g.dataset.goto); return; }
+        const m = e.target.closest("[data-m]"); if (!m) return; closeMore(false);
+        ({ search: () => palette(false), share: () => SNEKSHARE && SNEKSHARE.price(), layout: () => SNEKLAYOUT && SNEKLAYOUT.setEditing(true), settings: () => SNEKSET && SNEKSET.open(), tour: () => tour(0), theme: () => $("themeBtn") && $("themeBtn").click() })[m.dataset.m]();
       });
     }
-    more.hidden = false; requestAnimationFrame(() => more.classList.add("open"));
+    more.hidden = false; requestAnimationFrame(() => { more.classList.add("open"); const fb = more.querySelector(".mgrid button"); if (fb) fb.focus({ preventScroll: true }); });
   }
-  function closeMore() { if (!more || more.hidden) return; more.classList.remove("open"); setTimeout(() => { more.hidden = true; }, 200); }
+  function closeMore(restore) {
+    if (!more || more.hidden) return;
+    more.classList.remove("open");
+    setTimeout(() => { if (!more.classList.contains("open")) more.hidden = true; }, 180);
+    if (restore && moreTrigger && moreTrigger.focus) { try { moreTrigger.focus({ preventScroll: true }); } catch (e) {} }
+    moreTrigger = null;
+  }
   function setupNav() {
-    const nav = document.querySelector("nav.tabs"); if (!nav || nav.querySelector(".tmore")) return;
+    const nav = document.querySelector("nav.tabs"); if (!nav) return;
     ["holders", "pools", "tools"].forEach((t) => { const a = nav.querySelector('a[data-tab="' + t + '"]'); if (a) a.classList.add("mhide"); });
-    const b = document.createElement("a"); b.href = "#more"; b.className = "tmore"; b.setAttribute("role", "button"); b.setAttribute("aria-haspopup", "dialog"); b.innerHTML = "<span>☰</span>More"; nav.appendChild(b);
-    b.addEventListener("click", (e) => { e.preventDefault(); moreSheet(); });
-    // the More button lights up while you're in a section that lives inside it
-    new MutationObserver(() => { const on = !!nav.querySelector("a.mhide.on"); if (b.classList.contains("on") !== on) b.classList.toggle("on", on); }).observe(nav, { subtree: true, attributes: true, attributeFilter: ["class"] });
+    let b = nav.querySelector(".tmore");
+    if (!b) {
+      b = document.createElement("a"); b.href = "#more"; b.className = "tmore"; b.setAttribute("role", "button"); b.setAttribute("aria-haspopup", "dialog"); b.innerHTML = "<span>☰</span>More"; nav.appendChild(b);
+    }
+    if (!b.dataset.bound) {
+      b.dataset.bound = "1";
+      b.addEventListener("click", (e) => { e.preventDefault(); moreSheet(); });
+      // the More button lights up while you're in a section that lives inside it
+      const syncMore = () => { const on = !!nav.querySelector("a.mhide.on"); if (b.classList.contains("on") !== on) b.classList.toggle("on", on); };
+      new MutationObserver(syncMore).observe(nav, { subtree: true, attributes: true, attributeFilter: ["class"] });
+      syncMore();
+    }
   }
 
   // ---------------- guided tour ----------------
@@ -251,12 +287,14 @@
     })).observe(g, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["class"] });
   }
 
-  function closeAll() { closePal(); closeMore(); hideHelp(); }
+  function closeAll() { closePal(false); closeMore(false); hideHelp(); }
 
   function init() {
     // header search button (before Share)
     const acts = document.querySelector("header .actions");
-    if (acts && !$("paletteBtn")) { const b = document.createElement("button"); b.id = "paletteBtn"; b.className = "icon-btn"; b.type = "button"; b.setAttribute("aria-label", "Search and commands (Ctrl+K)"); b.title = "Search & commands (⌘K / Ctrl+K or /)"; b.textContent = "⌕"; acts.insertBefore(b, acts.firstChild); b.addEventListener("click", palette); }
+    let pb = $("paletteBtn");
+    if (acts && !pb) { pb = document.createElement("button"); pb.id = "paletteBtn"; pb.className = "icon-btn"; pb.type = "button"; pb.setAttribute("aria-label", "Search and commands (Ctrl+K)"); pb.title = "Search & commands (⌘K / Ctrl+K or /)"; pb.textContent = "⌕"; acts.insertBefore(pb, acts.firstChild); }
+    if (pb && !pb.dataset.bound) { pb.dataset.bound = "1"; pb.addEventListener("click", () => palette(false)); }
     setupNav(); setupEnter();
     const main = $("wgrid"); if (main) new MutationObserver(queueDecorate).observe(main, { childList: true, subtree: true }); decorate();
     document.addEventListener("click", (e) => {
@@ -267,10 +305,10 @@
     addEventListener("scroll", () => { if (pop && !pop.hidden) hideHelp(); }, { passive: true });
     document.addEventListener("keydown", (e) => {
       const typing = e.target.closest && e.target.closest("input,textarea,select,[contenteditable]");
-      if ((e.metaKey || e.ctrlKey) && (e.key === "k" || e.key === "K")) { e.preventDefault(); pal && !pal.hidden ? closePal() : palette(); return; }
-      if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey) { e.preventDefault(); palette(); return; }
+      if ((e.metaKey || e.ctrlKey) && (e.key === "k" || e.key === "K")) { e.preventDefault(); pal && !pal.hidden ? closePal(true) : palette(true); return; }
+      if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey) { e.preventDefault(); palette(true); return; }
       if (e.key === "?" && !typing) { e.preventDefault(); tour(0); return; }
-      if (e.key === "Escape") { if (pop && !pop.hidden) hideHelp(); if (more && !more.hidden) closeMore(); if (tourEl && !tourEl.hidden) endTour(); }
+      if (e.key === "Escape") { if (pop && !pop.hidden) hideHelp(); if (more && !more.hidden) closeMore(true); if (tourEl && !tourEl.hidden) endTour(); }
     });
     maybeTour();
     setInterval(watchMarket, 5000);

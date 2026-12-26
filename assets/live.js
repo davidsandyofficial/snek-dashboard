@@ -16,7 +16,9 @@
   function emit(ev) { (ls[ev] || []).forEach((f) => { try { f(); } catch (e) {} }); }
   function j(url, ms) {
     const c = new AbortController(); const t = setTimeout(() => c.abort(), ms || 8000);
-    return fetch(url, { signal: c.signal, headers: { Accept: "application/json" } }).then((r) => { clearTimeout(t); if (!r.ok) throw new Error(url.split("/")[2] + " HTTP " + r.status); return r.json(); });
+    return fetch(url, { signal: c.signal, headers: { Accept: "application/json" } })
+      .then((r) => { if (!r.ok) throw new Error(url.split("/")[2] + " HTTP " + r.status); return r.json(); })
+      .finally(() => clearTimeout(t));
   }
   function note(e) { L.errors.push({ t: now(), m: String(e && e.message || e) }); if (L.errors.length > 30) L.errors.shift(); }
 
