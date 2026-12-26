@@ -37,7 +37,8 @@
   try { const c = JSON.parse(localStorage.getItem("snek-fxrates") || "null"); if (c && Date.now() - c.t < 12 * 3600000) rates = c.r; } catch (e) {}
   function loadRates() {
     if (rates && rates.EUR) return Promise.resolve(rates);
-    return fetch("https://api.frankfurter.dev/v1/latest?base=USD").then((r) => (r.ok ? r.json() : null)).then((j) => { if (j && j.rates) { rates = Object.assign({ USD: 1 }, j.rates); try { localStorage.setItem("snek-fxrates", JSON.stringify({ t: Date.now(), r: rates })); } catch (e) {} } return rates; }).catch(() => null);
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
+    return fetch("https://api.frankfurter.dev/v1/latest?base=USD", { signal: ctl.signal }).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j && j.rates) { rates = Object.assign({ USD: 1 }, j.rates); try { localStorage.setItem("snek-fxrates", JSON.stringify({ t: Date.now(), r: rates })); } catch (e) {} } return rates; }).catch(() => null).finally(() => clearTimeout(t));
   }
   const adaUsd = () => { const m = window.SNEKAPP && SNEKAPP.state && SNEKAPP.state.market; return m && m.adaUsd > 0 ? m.adaUsd : null; };
   const FMT = {
@@ -54,7 +55,7 @@
       let s;
       if (kind === "compact" && S.numfmt === "compact") s = Intl.NumberFormat(L, { notation: "compact", maximumFractionDigits: 2 }).format(x);
       else if (kind === "big" || kind === "compact") s = Math.round(x).toLocaleString(L);
-      else s = Math.abs(x) >= 1 ? x.toLocaleString(L, { maximumFractionDigits: 2 }) : Number(Number(x).toPrecision(4)).toLocaleString(L, { maximumSignificantDigits: 4 });
+      else s = Math.abs(x) >= 1 ? x.toLocaleString(L, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : Number(Number(x).toPrecision(4)).toLocaleString(L, { maximumSignificantDigits: 4 });
       return c.suffix ? s + " " + c.sym : (x < 0 ? "−" + c.sym + s.replace("-", "") : c.sym + s);
     },
   };
@@ -92,9 +93,9 @@
   const saveProfiles = (l) => { try { localStorage.setItem(PKEY, JSON.stringify(l)); } catch (e) {} };
 
   // ---------- panel ----------
-  let panel = null;
+  let panel = null, prevFocus = null;
   const toast = (m, t) => (window.SNEKFX ? SNEKFX.toast(m, t || "ok", 3000) : null);
-  function seg(name, opts, val) { return '<div class="seg sm sseg" data-set="' + name + '">' + opts.map((o) => '<button type="button" data-v="' + o[0] + '" class="' + (String(val) === String(o[0]) ? "on" : "") + '">' + esc(o[1]) + "</button>").join("") + "</div>"; }
+  function seg(name, opts, val) { return '<div class="seg sm sseg" role="group" data-set="' + name + '">' + opts.map((o) => { const on = String(val) === String(o[0]); return '<button type="button" data-v="' + o[0] + '" class="' + (on ? "on" : "") + '" aria-pressed="' + on + '">' + esc(o[1]) + "</button>"; }).join("") + "</div>"; }
   function row(label, ctl, hint) { return '<div class="srow"><div class="sl"><b>' + label + "</b>" + (hint ? '<span class="muted small">' + hint + "</span>" : "") + '</div><div class="sc">' + ctl + "</div></div>"; }
   function widgetList() {
     const L = window.SNEKLAYOUT ? SNEKLAYOUT.get() : { hidden: [] };
@@ -134,11 +135,18 @@
   }
   function open() {
     if (!panel) build();
+    if (panel.hidden !== false) prevFocus = document.activeElement;
     render(); panel.hidden = false; document.body.classList.add("settings-open");
     requestAnimationFrame(() => panel.classList.add("open"));
-    const f = panel.querySelector(".sclose"); f && f.focus();
+    const f = panel.querySelector(".sclose"); f && f.focus({ preventScroll: true });
   }
-  function close() { if (!panel) return; panel.classList.remove("open"); document.body.classList.remove("settings-open"); setTimeout(() => { panel.hidden = true; }, 250); }
+  function close() {
+    if (!panel || panel.hidden) return;
+    panel.classList.remove("open"); document.body.classList.remove("settings-open");
+    setTimeout(() => { if (!panel.classList.contains("open")) panel.hidden = true; }, 180);
+    if (prevFocus && prevFocus.focus) { try { prevFocus.focus({ preventScroll: true }); } catch (e) {} }
+    prevFocus = null;
+  }
   function set(k, v) { S[k] = v; save(); applyAll(); if (k === "cur" || k === "numfmt" || k === "locale") loadRates().then(() => window.dispatchEvent(new Event("snek:fmt"))); }
   function build() {
     panel = document.createElement("div"); panel.className = "spanel"; panel.hidden = true; panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "true"); panel.setAttribute("aria-label", "Settings");
@@ -153,8 +161,8 @@
       if (e.target.closest("#sExport")) { const blob = new Blob([JSON.stringify(Object.assign(bundle(), { profiles: profiles() }), null, 2)], { type: "application/json" }), u = URL.createObjectURL(blob), x = document.createElement("a"); x.href = u; x.download = "snek-dashboard-settings-" + new Date().toISOString().slice(0, 10) + ".json"; document.body.appendChild(x); x.click(); setTimeout(() => { URL.revokeObjectURL(u); x.remove(); }, 800); toast("Settings file saved"); return; }
       if (e.target.closest("#sCode")) { const url = location.href.split("#")[0] + "#cfg=" + b64e(bundle()); (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast("Share link copied: it carries your look and layout"), () => prompt("Copy this link", url)); return; }
       const tp = e.target.closest("[data-tpl]"); if (tp && window.SNEKLAYOUT) { const k = tp.dataset.tpl; if (k === "reset") { const L = SNEKLAYOUT.get(); SNEKLAYOUT.set({ order: [], pinned: [], hidden: [], size: {}, height: {} }); } else SNEKLAYOUT.applyPreset(k); render(); if (k === "reset") toast("Default layout restored · Ctrl+Z undoes"); return; }
-      if (e.target.closest("#sTour")) { close(); setTimeout(() => window.SNEKEXTRAS && SNEKEXTRAS.tour(0), 280); return; }
-      if (e.target.closest("#sPal")) { close(); setTimeout(() => window.SNEKEXTRAS && SNEKEXTRAS.palette(), 280); return; }
+      if (e.target.closest("#sTour")) { prevFocus = null; close(); setTimeout(() => window.SNEKEXTRAS && SNEKEXTRAS.tour(0), 200); return; }
+      if (e.target.closest("#sPal")) { prevFocus = null; close(); setTimeout(() => window.SNEKEXTRAS && SNEKEXTRAS.palette(false), 200); return; }
       if (e.target.closest("#sLayLink")) { if (window.SNEKEXTRAS) SNEKEXTRAS.copyLayoutLink(); return; }
       if (e.target.closest("#sReset")) { S = Object.assign({}, DEF); save(); applyAll(); window.dispatchEvent(new Event("snek:fmt")); render(); toast("Settings reset"); }
     });
@@ -188,7 +196,7 @@
     document.addEventListener("keydown", (e) => { if (e.key === "," && !e.target.closest("input,textarea,select") && !e.metaKey && !e.ctrlKey) open(); });
     const h = location.hash, m = h.match(/^#cfg=([A-Za-z0-9_-]+)/), l = h.match(/^#layout=([A-Za-z0-9_-]+)/);
     try { if (m) setTimeout(() => offer("cfg", b64d(m[1])), 1500); else if (l) setTimeout(() => offer("layout", b64d(l[1])), 1500); } catch (e) {}
-    if (!h && S.tab && S.tab !== "overview") setTimeout(() => { if (window.SNEKLAYOUT && scrollY < 50) SNEKLAYOUT.goto(S.tab); }, 1200);
+    if (!h && S.tab && S.tab !== "overview") setTimeout(() => { if (window.SNEKLAYOUT && scrollY < 50) SNEKLAYOUT.goto(S.tab); }, 150);
     if (window.SNEKFX && SNEKFX.toast && !SNEKFX.__snd) { const t = SNEKFX.toast; SNEKFX.toast = function (m, type) { SOUND.play(type === "whale" ? "whale" : type === "warn" ? "warn" : type === "ok" ? "ok" : "tap"); return t.apply(this, arguments); }; SNEKFX.__snd = 1; }
   }
   window.SNEKSET = { open, close, get: () => Object.assign({}, S), set, code: (withLayout) => b64e(bundle(withLayout)), decode: b64d };

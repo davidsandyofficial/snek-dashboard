@@ -33,17 +33,20 @@
 
   // ---- price: rolling digits + flash ----
   const lastPrice = {};
+  const escCh = (c) => (c === "&" ? "&amp;" : c === "<" ? "&lt;" : c);
   FX.price = (el, text, value) => {
     if (!el) return;
     const prev = lastPrice[el.id];
     lastPrice[el.id] = value;
     const old = el.dataset.txt || "";
     el.dataset.txt = text;
-    if (reduced() || !old || old.length !== text.length) { el.textContent = text; }
-    else {
+    if (reduced()) { el.textContent = text; }
+    else if (!old || old.length !== text.length) {
+      el.innerHTML = [...text].map((ch) => '<span class="dg">' + escCh(ch) + "</span>").join("");
+    } else {
       el.innerHTML = [...text].map((ch, i) => {
         const changed = ch !== old[i];
-        return changed ? '<span class="dg roll"><span class="o">' + old[i] + "</span><span class=\"n\">" + ch + "</span></span>" : '<span class="dg">' + ch + "</span>";
+        return changed ? '<span class="dg roll"><span class="o">' + escCh(old[i]) + '</span><span class="n">' + escCh(ch) + "</span></span>" : '<span class="dg">' + escCh(ch) + "</span>";
       }).join("");
     }
     if (prev !== undefined && value !== prev && isFinite(prev)) {
@@ -114,9 +117,9 @@
   // ---- ripple / press ----
   function setupRipple() {
     document.addEventListener("pointerdown", (e) => {
-      const b = e.target.closest(".btn,.icon-btn,.seg button,.chips button,.tabs a,.links a,.kpi");
+      const b = e.target.closest(".btn,.icon-btn,.seg button,.chips button,.tabs a,.links a");
       if (!b) return;
-      if (!b.classList.contains("kpi")) FX.haptic(6);
+      FX.haptic(6);
       if (reduced()) return;
       const r = b.getBoundingClientRect(), s = document.createElement("span"), size = Math.max(r.width, r.height);
       s.className = "ripple"; s.style.width = s.style.height = size + "px";
@@ -135,7 +138,8 @@
 
   // ---- swipe between sections (mobile) ----
   function setupSwipe() {
-    const ids = [...document.querySelectorAll(".tabs a")].map((a) => a.dataset.tab);
+    const ids = [...document.querySelectorAll(".tabs a[data-tab]")].map((a) => a.dataset.tab);
+    const hasSection = (id) => !!document.querySelector('#wgrid > .w[data-tab="' + id + '"]:not(.whid):not([hidden])');
     let x0 = 0, y0 = 0, t0 = 0, ok = false;
     document.addEventListener("touchstart", (e) => {
       if (innerWidth >= 900 || e.touches.length !== 1 || document.body.classList.contains("editing")) { ok = false; return; }
@@ -146,12 +150,16 @@
       if (!ok || document.body.classList.contains("dragging")) { ok = false; return; } ok = false;
       const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
       if (Date.now() - t0 > 600 || Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.6) return;
-      const cur = (document.querySelector(".tabs a.on") || {}).dataset ? document.querySelector(".tabs a.on").dataset.tab : ids[0];
-      const i = Math.max(0, Math.min(ids.length - 1, ids.indexOf(cur) + (dx < 0 ? 1 : -1)));
-      if (ids[i] === cur) return;
+      const active = document.querySelector(".tabs a[data-tab].on");
+      const cur = active ? active.dataset.tab : ids[0];
+      const step = dx < 0 ? 1 : -1;
+      let i = ids.indexOf(cur) + step;
+      while (i >= 0 && i < ids.length && !hasSection(ids[i])) i += step;
+      if (i < 0 || i >= ids.length || ids[i] === cur) return;
       FX.haptic(8);
       if (window.SNEKLAYOUT) { if (!SNEKLAYOUT.goto(ids[i])) return; } else document.getElementById(ids[i]).scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" });
-      showSwipeHint(dx < 0 ? "→ " : "← ", document.querySelector('.tabs a[data-tab="' + ids[i] + '"]').textContent.trim());
+      const link = document.querySelector('.tabs a[data-tab="' + ids[i] + '"]');
+      if (link) showSwipeHint(dx < 0 ? "→ " : "← ", link.textContent.trim());
     }, { passive: true });
   }
   function showSwipeHint(arrow, label) {
@@ -161,7 +169,7 @@
 
   // ---- pull to refresh (mobile) ----
   function setupPull(onRefresh) {
-    const ind = document.createElement("div"); ind.className = "ptr"; ind.innerHTML = '<img src="assets/brand/snek-face-happy.webp" alt=""><span>Pull to refresh</span>'; document.body.appendChild(ind);
+    const ind = document.createElement("div"); ind.className = "ptr"; ind.innerHTML = '<img src="assets/brand/snek-face-happy.webp" alt="" width="34" height="23"><span>Pull to refresh</span>'; document.body.appendChild(ind);
     let y0 = null, dist = 0, busy = false;
     document.addEventListener("touchstart", (e) => { if (scrollY <= 0 && !busy && e.touches.length === 1 && !e.target.closest("#tvchart") && !document.body.classList.contains("editing")) { y0 = e.touches[0].clientY; dist = 0; } else y0 = null; }, { passive: true });
     document.addEventListener("touchmove", (e) => {
@@ -219,8 +227,19 @@
     run();
     if (tabs) {
       const links = [...tabs.querySelectorAll("a")];
-      const sync = () => { const i = links.findIndex((a) => a.classList.contains("on")); if (i >= 0) tabs.style.setProperty("--ti", i); };
-      new MutationObserver(sync).observe(tabs, { subtree: true, attributes: true, attributeFilter: ["class"] }); sync();
+      const moreBtn = tabs.querySelector("a.tmore");
+      const sync = () => {
+        if (moreBtn) {
+          const inMore = !!tabs.querySelector("a.mhide.on");
+          if (moreBtn.classList.contains("on") !== inMore) moreBtn.classList.toggle("on", inMore);
+        }
+        const vis = links.filter((a) => getComputedStyle(a).display !== "none");
+        const i = vis.findIndex((a) => a.classList.contains("on"));
+        if (i >= 0) tabs.style.setProperty("--ti", i);
+      };
+      new MutationObserver(sync).observe(tabs, { subtree: true, attributes: true, attributeFilter: ["class"] });
+      addEventListener("resize", sync, { passive: true });
+      sync();
     }
   }
 

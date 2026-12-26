@@ -115,10 +115,10 @@
     const g = document.createElement("span"); g.className = "wgrip"; g.setAttribute("aria-hidden", "true"); g.title = "Drag to move";
     w.appendChild(g);
   }
-  let menu = null, menuFor = null;
+  let menu = null, menuFor = null, menuBtn = null;
   function openMenu(btn) {
-    const w = btn.closest(".w"), id = w.dataset.w; closeMenu();
-    menu = document.createElement("div"); menu.className = "wmenu"; menu.setAttribute("role", "menu"); menuFor = id;
+    const w = btn.closest(".w"), id = w.dataset.w; closeMenu(false);
+    menu = document.createElement("div"); menu.className = "wmenu"; menu.setAttribute("role", "menu"); menuFor = id; menuBtn = btn;
     const vis = visibleOrder(), i = vis.indexOf(id), pin = L.pinned.includes(id), sz = L.size[id] || DEFSIZE[id];
     const canUp = i > 0 && L.pinned.includes(vis[i - 1]) === pin, canDown = i < vis.length - 1 && L.pinned.includes(vis[i + 1]) === pin;
     const item = (a, label, dis) => '<button type="button" role="menuitem" data-m="' + a + '"' + (dis ? " disabled" : "") + ">" + label + "</button>";
@@ -126,20 +126,27 @@
     document.body.appendChild(menu);
     const r = btn.getBoundingClientRect(), mw = menu.offsetWidth, mh = menu.offsetHeight;
     let top = r.bottom + 6, left = Math.min(innerWidth - mw - 8, Math.max(8, r.right - mw));
-    if (top + mh > innerHeight - 70) top = Math.max(8, r.top - mh - 6);
+    const flipped = top + mh > innerHeight - 70;
+    if (flipped) top = Math.max(8, r.top - mh - 6);
+    menu.classList.toggle("up", flipped);
     menu.style.top = top + "px"; menu.style.left = left + "px";
     requestAnimationFrame(() => menu && menu.classList.add("open"));
     const f = menu.querySelector("button:not([disabled])"); if (f) f.focus();
     btn.setAttribute("aria-expanded", "true"); menuY = scrollY;
   }
-  function closeMenu() { if (menu) { menu.remove(); menu = null; } document.querySelectorAll('.wkebab[aria-expanded="true"]').forEach((b) => b.setAttribute("aria-expanded", "false")); }
+  function closeMenu(restore) {
+    if (menu) { menu.remove(); menu = null; }
+    document.querySelectorAll('.wkebab[aria-expanded="true"]').forEach((b) => b.setAttribute("aria-expanded", "false"));
+    if (restore && menuBtn && menuBtn.focus) { try { menuBtn.focus({ preventScroll: true }); } catch (e) {} }
+    menuBtn = null;
+  }
   document.addEventListener("click", (e) => {
-    const k = e.target.closest(".wkebab"); if (k) { e.preventDefault(); if (menu && menuFor === k.closest(".w").dataset.w) closeMenu(); else openMenu(k); return; }
+    const k = e.target.closest(".wkebab"); if (k) { e.preventDefault(); if (menu && menuFor === k.closest(".w").dataset.w) closeMenu(false); else openMenu(k); return; }
     const m = e.target.closest(".wmenu [data-m]");
-    if (m) { const id = menuFor, a = m.dataset.m; closeMenu(); if (a === "pin") togglePin(id); else if (a === "up") move(id, -1); else if (a === "down") move(id, 1); else if (a === "size") cycleSize(id); else if (a === "rsize") resetSize(id); else if (a === "hide") hide(id); else if (a === "edit") setEditing(true); else if (a === "settings" && window.SNEKSET) SNEKSET.open(); return; }
-    if (menu && !e.target.closest(".wmenu")) closeMenu();
+    if (m) { const id = menuFor, a = m.dataset.m; closeMenu(false); if (a === "pin") togglePin(id); else if (a === "up") move(id, -1); else if (a === "down") move(id, 1); else if (a === "size") cycleSize(id); else if (a === "rsize") resetSize(id); else if (a === "hide") hide(id); else if (a === "edit") setEditing(true); else if (a === "settings" && window.SNEKSET) SNEKSET.open(); return; }
+    if (menu && !e.target.closest(".wmenu")) closeMenu(false);
   });
-  let menuY = 0; addEventListener("scroll", () => { if (menu && Math.abs(scrollY - menuY) > 40) closeMenu(); }, { passive: true });
+  let menuY = 0; addEventListener("scroll", () => { if (menu && Math.abs(scrollY - menuY) > 40) closeMenu(false); }, { passive: true });
 
   // ---------- edit mode ----------
   let editing = false, sortable = null, bar = null;
@@ -214,7 +221,7 @@
         ghostClass: "wghost", chosenClass: "wchosen", dragClass: "wdrag", forceFallback: true, fallbackTolerance: 3, fallbackOnBody: true,
         scroll: true, scrollSensitivity: 90, bubbleScroll: true,
         onMove: (ev) => { const r = ev.related, bad = r.classList.contains("pinned"); grid.querySelectorAll(".wtarget,.wnodrop").forEach((x) => x !== r && x.classList.remove("wtarget", "wnodrop")); if (r !== ev.dragged) r.classList.add(bad ? "wnodrop" : "wtarget"); return !bad; },
-        onChoose: (ev) => { haptic(15); ev.item.classList.add("wlift"); closeMenu(); hideCoach(); },
+        onChoose: (ev) => { haptic(15); ev.item.classList.add("wlift"); closeMenu(false); hideCoach(); },
         onUnchoose: (ev) => ev.item.classList.remove("wlift"),
         onStart: () => { snap(); document.body.classList.add("dragging"); try { getSelection().removeAllRanges(); } catch (e) {} },
         onEnd: (ev) => { document.body.classList.remove("dragging"); ev.item.classList.remove("wlift"); grid.querySelectorAll(".wtarget,.wnodrop").forEach((x) => x.classList.remove("wtarget", "wnodrop")); const now = all().map((w) => w.dataset.w); if (JSON.stringify(now) === JSON.stringify(L.order)) { undoStack.pop(); return; } L.order = now; save(); apply(); haptic(8); undoToast("Moved " + title(ev.item.dataset.w)); },
@@ -224,7 +231,7 @@
   }
   function setEditing(on) {
     if (on === editing) return;
-    closeMenu();
+    closeMenu(false);
     const anchor = all().find((w) => { const r = w.getBoundingClientRect(); return r.bottom > 90 && r.height > 0 && !w.classList.contains("whid"); });
     editing = on; document.body.classList.toggle("editing", on);
     all().forEach((w) => ctlFor(w));
@@ -244,7 +251,7 @@
 
   // ---------- floating "Customize" pill on phones (hides while scrolling down) ----------
   const fab = document.getElementById("layoutFab");
-  if (fab) { let lastY = scrollY, tk = false; addEventListener("scroll", () => { if (tk) return; tk = true; requestAnimationFrame(() => { const y = scrollY; fab.classList.toggle("tuck", y > lastY + 4 && y > 200); if (y < lastY - 4 || y < 200) fab.classList.remove("tuck"); lastY = y; tk = false; }); }, { passive: true }); }
+  if (fab) { let lastY = scrollY, tk = false; addEventListener("scroll", () => { if (tk) return; tk = true; requestAnimationFrame(() => { const y = scrollY; fab.classList.toggle("tuck", y > lastY + 4 && y > 140); if (y < lastY - 4 || y <= 140) fab.classList.remove("tuck"); lastY = y; tk = false; }); }, { passive: true }); }
 
 
   // ---------- resize with the mouse (wide screens): corner, right edge and bottom edge handles ----------
@@ -354,7 +361,7 @@
   });
   document.querySelectorAll("#layoutBtn,#layoutBtn2,#layoutFab").forEach((b) => b && b.addEventListener("click", () => setEditing(!editing)));
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { if (menu) closeMenu(); else if (editing) setEditing(false); }
+    if (e.key === "Escape") { if (menu) closeMenu(true); else if (editing) setEditing(false); }
     if ((e.ctrlKey || e.metaKey) && e.key === "z" && undoStack.length && !e.target.closest("input,textarea")) { e.preventDefault(); undo(); }
   });
   apply(); sortMode(false);
