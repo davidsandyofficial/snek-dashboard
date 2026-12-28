@@ -1,5 +1,11 @@
 # SNEK Dashboard (Fan-made)
 
+**[▶ Try it live: https://davidsandyofficial.github.io/snek-dashboard/](https://davidsandyofficial.github.io/snek-dashboard/)**
+
+[![License](https://img.shields.io/github/license/davidsandyofficial/snek-dashboard)](LICENSE) [![Live demo](https://img.shields.io/badge/demo-try%20live-brightgreen)](https://davidsandyofficial.github.io/snek-dashboard/)
+
+Part of [David Sandy Official](https://davidsandyofficial.com/).
+
 > **Fan-made · Unofficial · Not affiliated with SNEK.** Fan-made community dashboard by David Sandy. Not affiliated with or endorsed by SNEK. SNEK brand assets © their owners, used per snek.com terms. Not financial advice.
 
 Live, mobile-first dashboard for SNEK, the Cardano memecoin. Static site, hosted free on GitHub Pages. Non-commercial: no ads, no sales, no donations.
@@ -132,3 +138,8 @@ A draggable "Portfolio history" widget charts the wallet you looked up, any trac
 - Images are drawn in the browser on a canvas (chart via Lightweight Charts `takeScreenshot()`), framed with the SNEK logo, a fan-made label, "by @DavidSandy" and the site URL watermark.
 - Deep links: `#wallet=$handle`, `#chart=1D&cur=ada&type=line&ind=rsi,macd`, `#s=holders`, `#cfg=…`, `#layout=…`. `s/chart.html`, `s/wallets.html` and `s/holders.html` carry per-section preview images and forward to the dashboard.
 - One gentle share prompt after you track a wallet, at most once a week, auto-dismissing. No popups.
+
+## More from David Sandy
+
+- [All free browser games and tools](https://davidsandyofficial.com/app/)
+- [David Sandy Official](https://davidsandyofficial.com/)
